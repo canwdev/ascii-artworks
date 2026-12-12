@@ -78,14 +78,26 @@ float windWave(vec2 nv, float t) {
 
 export const SKYGRAD = /* glsl */ `
 uniform vec3 uStops[8];
-// 八个色标（0, .13, .25, .33, .39, .47, .64, 1）竖直插值，等价于原版的线性渐变
-vec3 skyGrad(float ny) {
+uniform vec3 uHorizonGlow;
+uniform float uGlowStrength;
+uniform float uGlowY;
+// 八个色标（0, .13, .26, .34, .395, .415, .63, 1）竖直插值：前五段是天空，后三段是麦田
+vec3 skyBase(float ny) {
   float y = clamp(ny, 0.0, 1.0);
   if (y < 0.13) return mix(uStops[0], uStops[1], y / 0.13);
-  if (y < 0.25) return mix(uStops[1], uStops[2], (y - 0.13) / 0.12);
-  if (y < 0.33) return mix(uStops[2], uStops[3], (y - 0.25) / 0.08);
-  if (y < 0.39) return mix(uStops[3], uStops[4], (y - 0.33) / 0.06);
-  if (y < 0.47) return mix(uStops[4], uStops[5], (y - 0.39) / 0.08);
-  if (y < 0.64) return mix(uStops[5], uStops[6], (y - 0.47) / 0.17);
-  return mix(uStops[6], uStops[7], clamp((y - 0.64) / 0.36, 0.0, 1.0));
+  if (y < 0.26) return mix(uStops[1], uStops[2], (y - 0.13) / 0.13);
+  if (y < 0.34) return mix(uStops[2], uStops[3], (y - 0.26) / 0.08);
+  if (y < 0.395) return mix(uStops[3], uStops[4], (y - 0.34) / 0.055);
+  if (y < 0.415) return mix(uStops[4], uStops[5], (y - 0.395) / 0.02);
+  if (y < 0.63) return mix(uStops[5], uStops[6], (y - 0.415) / 0.215);
+  return mix(uStops[6], uStops[7], clamp((y - 0.63) / 0.37, 0.0, 1.0));
+}
+// 地平线辉光：一条加性的柔光带，模仿参考图里太阳/月亮压在地平线上的雾光
+// （只作用在地平线以上的天空，免得把近处的麦田冲成白雾）
+vec3 skyGrad(float ny) {
+  vec3 base = skyBase(ny);
+  float d = (ny - uGlowY) / 0.085;
+  float mask = 1.0 - smoothstep(uGlowY - 0.02, uGlowY + 0.05, ny);
+  base += uHorizonGlow * uGlowStrength * exp(-d * d) * mask;
+  return base;
 }`

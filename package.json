@@ -8,7 +8,8 @@
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "typecheck": "vue-tsc --noEmit",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "shots": "bun scripts/shots.mjs"
   },
   "dependencies": {
     "@vueuse/core": "^15.1.0",

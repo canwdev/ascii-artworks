@@ -27,13 +27,15 @@ void main() {
   vec3 rgb = base;
   float gid = 0.0;                        // 0 = 空格
 
-  if (row < uHorizon && ny > 0.05 && ny < 0.31) {
+  if (row < uHorizon && ny > 0.03 && ny < 0.35) {
     float drift = nx - uTime * 0.012 * uWindSpeed;
     float cn = sin(drift * 14.0 + ny * 9.0) + cos(drift * 23.0 - ny * 15.0) * 0.6;
-    if (cn > 1.05) {
-      float d = clamp((cn - 1.05) / 0.55, 0.0, 1.0);
+    if (cn > 0.86) {
+      float d = clamp((cn - 0.86) / 0.45, 0.0, 1.0);
       gid = uCloudG[int(floor(d * 5.0))];
-      rgb = mix(base, uCloudColor, 0.28 + d * 0.42);
+      // 云层向地平线逐渐变薄、变亮，接住参考图里那种被光照透的云
+      float fade = clamp((0.35 - ny) / 0.2, 0.0, 1.0);
+      rgb = mix(base, uCloudColor, (0.4 + d * 0.42) * (0.55 + 0.45 * fade));
     }
   }
 
@@ -42,7 +44,9 @@ void main() {
     float topRow = uHorizon - max(0.0, hillH);
     if (row >= topRow) {
       gid = (row == topRow) ? (mod(col, 2.0) < 0.5 ? uHillTopA : uHillTopB) : uHillBody;
-      rgb = mix(base, uHillColor, 0.72);
+      rgb = mix(base, uHillColor, 0.9);
+      // 山顶接一点地平线辉光，免得远山和天空之间出现硬边
+      rgb = mix(rgb, base, clamp(1.0 - (row - topRow) / 4.0, 0.0, 1.0) * 0.16);
     }
   }
 

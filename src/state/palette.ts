@@ -1,5 +1,8 @@
-// 四季 × 五光位 调色板。数值与原版 anemoi.html 保持一致，
-// 只把每个季节的角色表（heads / stalks）单独抽出来供 GPU 图集查表用。
+// 四季 × 五光位 调色板。
+// 颜色取自参考图的采样（天空上/中/地平线、麦田远/中/近），
+// 目标是那种「高调、通透、地平线发光」的动画电影氛围：
+//   · 天空整体更亮、更低饱和，靠地平线光带拉开层次；
+//   · 麦田按纵深压暗（远处受光、近处进阴影），不再是一整片平涂。
 
 export type RGB = [number, number, number]
 
@@ -9,7 +12,16 @@ export type WeatherType = 'rain' | 'snow' | 'leaves' | 'firefly'
 
 export interface Season {
   label: string
-  bgTint: RGB
+  /** 季节色偏：按不同权重混进天空上/中/地平线，让同一个光位也有季节差异 */
+  skyTint: RGB
+  /** 色偏强度倍率：冬天空更白、夏天更蓝 */
+  skyMix: number
+  /** 夜里麦田的整体色相（春=青绿、秋=暖褐、冬=月光蓝） */
+  nightTint: RGB
+  /** 夜里往 nightTint 靠多少：越小越亮 */
+  nightMix: number
+  /** 田底色的明暗基准：雪地（冬）要让地面明显比草茎亮 */
+  groundMix: number
   wheatShadow: RGB
   wheatBase: RGB
   wheatCrest: RGB
@@ -37,6 +49,12 @@ export interface Light {
   starAlpha: number
   lightBoost: number
   shadowGlow: number
+  /** 地平线辉光的颜色（黄昏偏暖、夜空是落日余晖的暖色） */
+  glowColor: RGB
+  /** 地平线辉光强度（0 = 不发光） */
+  glowStrength: number
+  /** 麦田受光量：黄金时刻把整片田往穗色上提，白天只有轻微提亮 */
+  fieldLift: number
 }
 
 /** 季节 × 光位混合后的实际调色板（插值、渐变都基于它） */
@@ -49,10 +67,13 @@ export interface ColorPalette {
   celestialColor: RGB
   celestialGlow: RGB
   cloudColor: RGB
+  horizonGlow: RGB
   hillColor: RGB
   wheatShadow: RGB
   wheatBase: RGB
   wheatCrest: RGB
+  /** 波峰接住的暖光：白天是金光，夜里是月光银 */
+  wheatLight: RGB
   moteColor: RGB
   weatherColor: RGB
 }
@@ -65,19 +86,26 @@ export interface PaletteScalars {
   lightBoost: number
   starAlpha: number
   shadowGlow: number
+  glowStrength: number
+  fieldLift: number
+  groundMix: number
   isDay: boolean
 }
 
 export const SEASONS: Record<SeasonKey, Season> = {
   spring: {
     label: '春',
-    bgTint: [18, 42, 28],
-    wheatShadow: [24, 62, 34],
-    wheatBase: [86, 174, 96],
-    wheatCrest: [204, 246, 148],
-    hillColor: [36, 76, 48],
-    moteColor: [215, 255, 175],
-    weatherColor: [186, 226, 238],
+    skyTint: [150, 216, 230],
+    skyMix: 1.0,
+    nightTint: [26, 62, 56],
+    nightMix: 0.8,
+    groundMix: 0.18,
+    wheatShadow: [30, 80, 18],
+    wheatBase: [98, 186, 48],
+    wheatCrest: [202, 244, 96],
+    hillColor: [56, 106, 60],
+    moteColor: [222, 255, 172],
+    weatherColor: [186, 226, 240],
     sparsity: 0.24,
     windMul: 0.72,
     ampMul: 0.78,
@@ -89,13 +117,17 @@ export const SEASONS: Record<SeasonKey, Season> = {
   },
   summer: {
     label: '夏',
-    bgTint: [14, 46, 42],
-    wheatShadow: [14, 72, 48],
-    wheatBase: [46, 164, 94],
-    wheatCrest: [198, 245, 92],
-    hillColor: [26, 86, 56],
-    moteColor: [232, 255, 138],
-    weatherColor: [220, 255, 150],
+    skyTint: [100, 172, 230],
+    skyMix: 0.9,
+    nightTint: [20, 56, 52],
+    nightMix: 0.8,
+    groundMix: 0.18,
+    wheatShadow: [10, 58, 40],
+    wheatBase: [40, 150, 58],
+    wheatCrest: [180, 240, 80],
+    hillColor: [34, 94, 58],
+    moteColor: [238, 255, 154],
+    weatherColor: [224, 255, 168],
     sparsity: 0.04,
     windMul: 1.05,
     ampMul: 1.08,
@@ -107,13 +139,17 @@ export const SEASONS: Record<SeasonKey, Season> = {
   },
   autumn: {
     label: '秋',
-    bgTint: [34, 20, 12],
-    wheatShadow: [78, 44, 14],
-    wheatBase: [202, 134, 34],
-    wheatCrest: [255, 224, 112],
-    hillColor: [72, 42, 20],
-    moteColor: [255, 234, 156],
-    weatherColor: [235, 124, 52],
+    skyTint: [240, 204, 150],
+    skyMix: 1.1,
+    nightTint: [104, 74, 40],
+    nightMix: 0.68,
+    groundMix: 0.2,
+    wheatShadow: [94, 54, 14],
+    wheatBase: [228, 146, 36],
+    wheatCrest: [255, 222, 104],
+    hillColor: [98, 68, 36],
+    moteColor: [255, 238, 170],
+    weatherColor: [238, 132, 58],
     sparsity: 0.06,
     windMul: 1.18,
     ampMul: 1.25,
@@ -125,14 +161,18 @@ export const SEASONS: Record<SeasonKey, Season> = {
   },
   winter: {
     label: '冬',
-    bgTint: [18, 26, 38],
-    wheatShadow: [36, 48, 66],
-    wheatBase: [118, 148, 178],
-    wheatCrest: [226, 242, 255],
-    hillColor: [48, 64, 84],
-    moteColor: [220, 240, 255],
-    weatherColor: [232, 244, 255],
-    sparsity: 0.34,
+    skyTint: [178, 206, 238],
+    skyMix: 0.9,
+    nightTint: [126, 152, 186],
+    nightMix: 0.48,
+    groundMix: 0.5,
+    wheatShadow: [64, 86, 120],
+    wheatBase: [234, 243, 254],
+    wheatCrest: [252, 254, 255],
+    hillColor: [52, 72, 64],
+    moteColor: [228, 244, 255],
+    weatherColor: [236, 246, 255],
+    sparsity: 0.24,
     windMul: 1.45,
     ampMul: 0.72,
     stiffness: 1.65,
@@ -146,63 +186,78 @@ export const SEASONS: Record<SeasonKey, Season> = {
 export const LIGHTS: Record<LightKey, Light> = {
   noon: {
     label: '清晨',
-    skyTop: [68, 128, 206],
-    skyMid: [132, 186, 234],
-    skyHorizon: [248, 234, 202],
-    celestialColor: [255, 250, 222],
-    celestialGlow: [255, 236, 172],
-    cloudColor: [250, 246, 238],
+    skyTop: [40, 110, 190],
+    skyMid: [86, 158, 212],
+    skyHorizon: [204, 230, 236],
+    celestialColor: [255, 250, 240],
+    celestialGlow: [255, 233, 184],
+    cloudColor: [251, 253, 255],
     starAlpha: 0.0,
-    lightBoost: 0.24,
+    lightBoost: 0.26,
     shadowGlow: 6,
+    glowColor: [255, 238, 196],
+    glowStrength: 0.05,
+    fieldLift: 0.12,
   },
   midday: {
     label: '午后',
-    skyTop: [228, 156, 104],
-    skyMid: [252, 204, 136],
-    skyHorizon: [255, 242, 198],
-    celestialColor: [255, 252, 232],
-    celestialGlow: [255, 232, 176],
-    cloudColor: [255, 250, 238],
+    skyTop: [66, 138, 204],
+    skyMid: [170, 178, 190],
+    skyHorizon: [236, 192, 146],
+    celestialColor: [255, 248, 230],
+    celestialGlow: [255, 215, 154],
+    cloudColor: [253, 236, 212],
     starAlpha: 0.0,
-    lightBoost: 0.52,
+    lightBoost: 0.5,
     shadowGlow: 9,
+    glowColor: [255, 214, 158],
+    glowStrength: 0.1,
+    fieldLift: 0.24,
   },
   pinkdusk: {
     label: '晚霞',
-    skyTop: [122, 158, 242],
-    skyMid: [255, 154, 196],
-    skyHorizon: [255, 212, 188],
-    celestialColor: [255, 246, 220],
-    celestialGlow: [255, 198, 180],
-    cloudColor: [255, 246, 250],
+    skyTop: [198, 176, 244],
+    skyMid: [246, 176, 226],
+    skyHorizon: [255, 222, 212],
+    celestialColor: [255, 244, 238],
+    celestialGlow: [255, 201, 216],
+    cloudColor: [255, 225, 241],
     starAlpha: 0.0,
     lightBoost: 0.36,
     shadowGlow: 8,
+    glowColor: [255, 196, 212],
+    glowStrength: 0.1,
+    fieldLift: 0.38,
   },
   sunset: {
     label: '落日',
-    skyTop: [107, 54, 108],
-    skyMid: [240, 106, 56],
-    skyHorizon: [255, 203, 87],
-    celestialColor: [255, 232, 160],
-    celestialGlow: [255, 170, 76],
-    cloudColor: [255, 214, 156],
+    skyTop: [108, 112, 196],
+    skyMid: [200, 152, 176],
+    skyHorizon: [252, 216, 128],
+    celestialColor: [255, 243, 207],
+    celestialGlow: [255, 158, 88],
+    cloudColor: [255, 207, 164],
     starAlpha: 0.06,
-    lightBoost: 0.28,
+    lightBoost: 0.3,
     shadowGlow: 10,
+    glowColor: [255, 166, 96],
+    glowStrength: 0.14,
+    fieldLift: 0.3,
   },
   night: {
     label: '星夜',
-    skyTop: [6, 10, 24],
-    skyMid: [14, 26, 58],
-    skyHorizon: [29, 51, 94],
-    celestialColor: [228, 240, 255],
-    celestialGlow: [120, 162, 235],
-    cloudColor: [64, 86, 132],
+    skyTop: [24, 44, 112],
+    skyMid: [138, 126, 196],
+    skyHorizon: [222, 190, 214],
+    celestialColor: [234, 242, 255],
+    celestialGlow: [150, 194, 240],
+    cloudColor: [110, 126, 178],
     starAlpha: 0.92,
-    lightBoost: -0.22,
+    lightBoost: -0.24,
     shadowGlow: 12,
+    glowColor: [255, 220, 196],
+    glowStrength: 0.14,
+    fieldLift: 0,
   },
 }
 
@@ -247,20 +302,39 @@ export function cloneSeasonLight(seasonKey: SeasonKey, lightKey: LightKey): Pale
   const s = SEASONS[seasonKey]
   const l = LIGHTS[lightKey]
   const isDay = l.lightBoost > 0
-  const skyTintMix = isDay ? 0.0 : 0.24
-  const boostTone: RGB = isDay ? [255, 248, 224] : l.skyTop
-  const boostAmt = isDay ? l.lightBoost : 0.18
+  // 季节色偏只往地平线附近加重：顶部保持该光位的本色，越靠地平线越有季节味
+  const k = s.skyMix
+  const tintTop = (isDay ? 0.08 : 0.05) * k
+  const tintMid = (isDay ? 0.14 : 0.09) * k
+  const tintHor = (isDay ? 0.18 : 0.12) * k
+  const skyTop = mixColor(l.skyTop, s.skyTint, tintTop)
+  const skyMid = mixColor(l.skyMid, s.skyTint, tintMid)
+  const skyHorizon = mixColor(l.skyHorizon, s.skyTint, tintHor)
+  // 受光的麦色：把季节本色往「被日落/正午光染过的穗色」上提
+  const litWheat: RGB = isDay ? mixColor(s.wheatCrest, [255, 243, 206], 0.45) : s.wheatCrest
+  const boostAmt = isDay ? l.lightBoost * 0.4 : 1
   return {
-    skyTop: mixColor(l.skyTop, s.bgTint, skyTintMix),
-    skyMid: mixColor(l.skyMid, s.bgTint, skyTintMix),
-    skyHorizon: mixColor(l.skyHorizon, s.bgTint, skyTintMix),
+    skyTop,
+    skyMid,
+    skyHorizon,
     celestialColor: cloneRGB(l.celestialColor),
     celestialGlow: cloneRGB(l.celestialGlow),
-    cloudColor: cloneRGB(l.cloudColor),
-    hillColor: mixColor(s.hillColor, l.skyHorizon, isDay ? 0.42 : 0.18),
-    wheatShadow: mixColor(s.wheatShadow, isDay ? s.wheatBase : l.skyTop, isDay ? 0.48 : 0.28),
-    wheatBase: mixColor(s.wheatBase, boostTone, boostAmt),
-    wheatCrest: mixColor(s.wheatCrest, [255, 252, 234], isDay ? 0.42 : 0.18),
+    cloudColor: mixColor(l.cloudColor, s.skyTint, isDay ? 0.10 : 0.06),
+    horizonGlow: mixColor(skyHorizon, l.glowColor, 0.6),
+    hillColor: mixColor(s.hillColor, skyHorizon, isDay ? 0.16 : 0.12),
+    // 阴影只往麦色靠一点点：拉大明暗差，近处的田才有纵深
+    wheatShadow: isDay
+      ? mixColor(s.wheatShadow, mixColor(s.wheatBase, litWheat, 0.4), 0.24)
+      : mixColor(s.wheatShadow, s.nightTint, s.nightMix * 0.85),
+    wheatBase: isDay
+      ? mixColor(mixColor(s.wheatBase, litWheat, l.fieldLift), [255, 246, 220], boostAmt)
+      : mixColor(mixColor(s.wheatBase, s.nightTint, s.nightMix), l.celestialColor, 0.04),
+    wheatCrest: isDay
+      ? mixColor(s.wheatCrest, [255, 252, 238], 0.14)
+      : mixColor(mixColor(s.wheatCrest, s.nightTint, 0.24), l.celestialColor, 0.14),
+    wheatLight: isDay
+      ? mixColor(mixColor(s.wheatCrest, [255, 238, 176], 0.6), l.celestialGlow, 0.25)
+      : mixColor(mixColor(l.celestialColor, s.nightTint, 0.35), [190, 210, 235], 0.4),
     moteColor: cloneRGB(s.moteColor),
     weatherColor: cloneRGB(s.weatherColor),
     sparsity: s.sparsity,
@@ -270,17 +344,20 @@ export function cloneSeasonLight(seasonKey: SeasonKey, lightKey: LightKey): Pale
     lightBoost: l.lightBoost,
     starAlpha: l.starAlpha,
     shadowGlow: l.shadowGlow,
+    glowStrength: l.glowStrength,
+    fieldLift: isDay ? l.fieldLift : 0,
+    groundMix: s.groundMix,
     isDay,
   }
 }
 
 const COLOR_KEYS = [
   'skyTop', 'skyMid', 'skyHorizon', 'celestialColor', 'celestialGlow', 'cloudColor',
-  'hillColor', 'wheatShadow', 'wheatBase', 'wheatCrest', 'moteColor', 'weatherColor',
+  'horizonGlow', 'hillColor', 'wheatShadow', 'wheatBase', 'wheatCrest', 'wheatLight', 'moteColor', 'weatherColor',
 ] as const satisfies readonly (keyof ColorPalette)[]
 
 const SCALAR_KEYS = [
-  'sparsity', 'windMul', 'ampMul', 'stiffness', 'lightBoost', 'starAlpha', 'shadowGlow',
+  'sparsity', 'windMul', 'ampMul', 'stiffness', 'lightBoost', 'starAlpha', 'shadowGlow', 'glowStrength', 'fieldLift', 'groundMix',
 ] as const
 
 export function interpolatePalette(fromP: Palette, toP: Palette, rawT: number): Palette {
@@ -291,24 +368,34 @@ export function interpolatePalette(fromP: Palette, toP: Palette, rawT: number): 
   return out
 }
 
-// 天空/麦田的 8 段竖直渐变：位置与原版 createLinearGradient 的色标一致
-export const STOPS: number[] = [0.0, 0.13, 0.25, 0.33, 0.39, 0.47, 0.64, 1.0]
+// 天空/麦田的 8 段竖直渐变：
+//   0 ~ .395 天空（越靠地平线越亮），.395 ~ .415 是地平线处的窄过渡（保证天地分界干脆），
+//   .415 之后全部是麦田（远 → 近）。原版把麦色一直插值到 .47，会在地平线下拖出一条白雾。
+export const STOPS: number[] = [0.0, 0.13, 0.26, 0.34, 0.395, 0.415, 0.63, 1.0]
 
 export function gradientStops(p: Palette): RGB[] {
   const isDay = p.lightBoost > 0
-  const bottomTint = isDay ? p.wheatShadow : mixColor(p.wheatShadow, [8, 6, 4], 0.45)
-  const midGround = mixColor(p.hillColor, p.wheatShadow, 0.45)
   const sky0 = p.skyTop
-  const sky1 = mixColor(p.skyTop, p.skyMid, 0.5)
+  const sky1 = mixColor(p.skyTop, p.skyMid, 0.55)
   const sky2 = p.skyMid
-  const sky3 = mixColor(p.skyMid, p.skyHorizon, 0.55)
+  const sky3 = mixColor(p.skyMid, p.skyHorizon, 0.5)
   const sky4 = p.skyHorizon
-  const horBlend = mixColor(p.skyHorizon, isDay ? p.wheatBase : midGround, isDay ? 0.45 : 0.55)
-  const fieldMid = isDay ? mixColor(midGround, p.wheatBase, 0.45) : midGround
-  const fieldBot = isDay
-    ? mixColor(bottomTint, p.wheatBase, 0.25)
-    : mixColor(bottomTint, [8, 6, 4], 0.25)
-  return [sky0, sky1, sky2, sky3, sky4, horBlend, fieldMid, fieldBot]
+  // 地平线亮带：天空色往辉光色上提，不再直接把麦色混进天空（那样会出脏绿带）
+  const horBlend = mixColor(p.skyHorizon, p.horizonGlow, 0.35)
+  // 地平线以下是「麦田背后的底色」：远处受光、被雾光冲淡，往近处一路压进阴影
+  const litField = isDay ? mixColor(p.wheatBase, p.wheatCrest, 0.22) : mixColor(p.wheatBase, p.skyMid, 0.4)
+  const lift = isDay ? clamp(p.fieldLift, 0, 0.6) : 0
+  const gm = clamp(p.groundMix, 0, 1)
+  const farRaw = mixColor(litField, horBlend, isDay ? 0.2 : 0.55)
+  const midRaw = isDay
+    ? mixColor(p.wheatShadow, p.wheatBase, clamp(gm + 0.44, 0, 1))
+    : mixColor(p.wheatShadow, p.wheatBase, 0.34)
+  const botRaw = isDay ? mixColor(p.wheatShadow, p.wheatBase, gm) : mixColor(p.wheatShadow, p.wheatBase, 0.12)
+  const fieldFar = mixColor(farRaw, p.wheatCrest, lift * 0.25)
+  const fieldMid = mixColor(midRaw, p.wheatCrest, lift * 0.4)
+  // 近景只沾一点余光：黄金时刻亮的是远处的田，脚下还是暗的
+  const fieldBot = mixColor(botRaw, litField, lift * 0.2)
+  return [sky0, sky1, sky2, sky3, sky4, fieldFar, fieldMid, fieldBot]
 }
 
 // CPU 侧同样的渐变求值，给粒子/星点算"压在什么底色上"

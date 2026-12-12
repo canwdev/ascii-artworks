@@ -58,7 +58,7 @@ const FIELD_FS = /* glsl */ `
 uniform float uHorizon, uStrokeBase, uHeadCount, uStalkCount;
 uniform float uHeads[6];
 uniform float uStalks[4];
-uniform vec3 uWheatShadow, uWheatBase, uWheatCrest;
+uniform vec3 uWheatShadow, uWheatBase, uWheatCrest, uWheatLight;
 
 varying float vBend, vCrest, vDepth, vHsh, vEdge, vRow, vNy;
 
@@ -68,6 +68,7 @@ void main() {
   float bend = vBend;
   float depth = vDepth;
   float h = vHsh;
+  float lit = 1.0 - depth;
 
   float stalkPhase = mod((vRow - uHorizon) * 0.62 + h * 0.85, 1.0);
   bool isHead = (vRow <= vEdge + 1.0) || (stalkPhase < (0.38 + depth * 0.12));
@@ -90,14 +91,26 @@ void main() {
     idx = uStrokeBase + wgt * 8.0 + bin;
   }
 
-  float highlight = clamp(vCrest * (0.46 + depth * 0.54) + (isHead ? 0.15 : 0.0), 0.0, 1.0);
-  vec3 ink = mix(mix(uWheatShadow, uWheatBase, 0.28 + depth * 0.58), uWheatCrest, highlight);
+  // 穗头是受光的尖，茎是身后的体：两者之间的明暗差就是田的质感
+  vec3 ink;
+  if (isHead) {
+    float tip = clamp(vCrest * (0.32 + lit * 0.55) + 0.14, 0.0, 1.0);
+    ink = mix(uWheatBase, uWheatCrest, tip);
+    // 远处迎光的穗头再亮一档（原版的 shadowBlur 辉光，这里用提亮代替）
+    float glow = (vCrest > 0.82 && depth > 0.35) ? 0.28 : 0.0;
+    ink = mix(ink, uWheatCrest, glow);
+  } else {
+    ink = mix(uWheatShadow, uWheatBase, lit * 0.34);
+  }
+  // 风吹过时波峰接住光：整片田的金色高光就是靠这一项闪出来的
+  float shimmer = clamp(vCrest * (0.4 + depth * 0.5) + (isHead ? 0.06 : 0.0), 0.0, 1.0);
+  ink = mix(ink, uWheatLight, shimmer * (isHead ? 0.55 : 0.34));
 
-  // 原版用 shadowBlur 给迎光的高处穗头加辉光，这里换成提亮（省掉逐字阴影）
-  float glow = (highlight > 0.78 && depth > 0.45) ? 1.0 : 0.0;
-  ink = mix(ink, uWheatCrest, glow * 0.35);
+  // 每格微小的明暗抖动，避免整片田变成一块平涂
+  ink *= 0.93 + h * 0.14;
 
-  float alpha = 0.52 + depth * 0.48;
+  // 空气透视：远处让位给天空底色，近处墨色更实
+  float alpha = mix(0.96, 0.62, lit);
   vec3 rgb = mix(skyGrad(vNy), ink, alpha);
 
   gl_FragColor = vec4(rgb, idx / 255.0);

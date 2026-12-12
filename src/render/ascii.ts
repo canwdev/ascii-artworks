@@ -41,7 +41,7 @@ void main() {
 
   // 与原版一致的暗角
   vec2 v = (gl_FragCoord.xy / uRes - 0.5) * vec2(1.15, 0.85);
-  col *= 1.0 - 0.22 * pow(clamp(dot(v, v) * 2.4, 0.0, 1.0), 1.6);
+  col *= 1.0 - 0.14 * pow(clamp(dot(v, v) * 2.4, 0.0, 1.0), 1.6);
 
   // CRT 扫描线：每 3 个 CSS 像素压一条（原版是 360 次 fillRect）
   float line = mod(floor(gl_FragCoord.y / uDpr), 3.0);

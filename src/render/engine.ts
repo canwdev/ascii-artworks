@@ -63,11 +63,15 @@ function makeUniforms(atlas: Atlas) {
     uRipples: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 0, 0)) },
     uRippleCount: { value: 0 },
     uStops: { value: Array.from({ length: 8 }, () => new THREE.Vector3()) },
+    uHorizonGlow: { value: new THREE.Vector3(1, 1, 1) },
+    uGlowStrength: { value: 0 },
+    uGlowY: { value: 0.4 },
     uCloudColor: { value: new THREE.Vector3(1, 1, 1) },
     uHillColor: { value: new THREE.Vector3(0.2, 0.2, 0.2) },
     uWheatShadow: { value: new THREE.Vector3(0.2, 0.1, 0.05) },
     uWheatBase: { value: new THREE.Vector3(0.8, 0.5, 0.2) },
     uWheatCrest: { value: new THREE.Vector3(1, 0.9, 0.5) },
+    uWheatLight: { value: new THREE.Vector3(1, 0.95, 0.8) },
     uCloudG: { value: [0, 0, 0, 0, 0, 0] },
     uHillTopA: { value: 0 },
     uHillTopB: { value: 0 },
@@ -226,7 +230,7 @@ export class AnemoiEngine {
     const cellPxH = Math.max(9, Math.round(cssCellH * this.dpr))
     const cols = Math.max(1, Math.ceil(buf0.x / cellPxW))
     const rows = Math.max(1, Math.ceil(buf0.y / cellPxH))
-    const horizonRow = Math.floor(rows * 0.37)
+    const horizonRow = Math.floor(rows * 0.4)
 
     this.cellW = cellPxW / this.dpr
     this.cellH = cellPxH / this.dpr
@@ -237,6 +241,7 @@ export class AnemoiEngine {
     this.U.uCols.value = cols
     this.U.uRows.value = rows
     this.U.uHorizon.value = horizonRow
+    this.U.uGlowY.value = (horizonRow + 0.5) / rows
     this.U.uGrid.value.set(cols, rows)
 
     this.cellRT.setSize(cols, rows)
@@ -303,16 +308,19 @@ export class AnemoiEngine {
     this.stops = stops
     stops.forEach((c, i) => this.U.uStops.value[i].set(c[0] / 255, c[1] / 255, c[2] / 255))
     this.U.uCloudColor.value.set(p.cloudColor[0] / 255, p.cloudColor[1] / 255, p.cloudColor[2] / 255)
+    this.U.uHorizonGlow.value.set(p.horizonGlow[0] / 255, p.horizonGlow[1] / 255, p.horizonGlow[2] / 255)
+    this.U.uGlowStrength.value = p.glowStrength
     this.U.uHillColor.value.set(p.hillColor[0] / 255, p.hillColor[1] / 255, p.hillColor[2] / 255)
     this.U.uWheatShadow.value.set(p.wheatShadow[0] / 255, p.wheatShadow[1] / 255, p.wheatShadow[2] / 255)
     this.U.uWheatBase.value.set(p.wheatBase[0] / 255, p.wheatBase[1] / 255, p.wheatBase[2] / 255)
     this.U.uWheatCrest.value.set(p.wheatCrest[0] / 255, p.wheatCrest[1] / 255, p.wheatCrest[2] / 255)
+    this.U.uWheatLight.value.set(p.wheatLight[0] / 255, p.wheatLight[1] / 255, p.wheatLight[2] / 255)
     this.U.uSparsity.value = p.sparsity
     this.U.uWindMul.value = p.windMul
     this.U.uAmpMul.value = p.ampMul
     this.U.uStiff.value = p.stiffness
 
-    const scan = p.lightBoost > 0.45 ? 0.96 : p.lightBoost > 0 ? 0.92 : 0.8
+    const scan = p.lightBoost > 0.45 ? 0.97 : p.lightBoost > 0 ? 0.95 : 0.86
     this.ascii.uniforms.uScan.value = scan
   }
 
