@@ -3,13 +3,14 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "ASCII 四季波纹麦田壁纸 · three.js instanced field + glyph atlas (Vite + Vue 3 + TypeScript)",
+  "description": "一片会呼吸的 ASCII 麦田 · three.js instanced field + glyph atlas (Vite + Vue 3 + TypeScript)",
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "typecheck": "vue-tsc --noEmit",
     "preview": "vite preview",
-    "shots": "bun scripts/shots.mjs"
+    "shots": "bun scripts/shots.mjs",
+    "preview:shot": "bun scripts/preview.mjs"
   },
   "dependencies": {
     "@vueuse/core": "^15.1.0",

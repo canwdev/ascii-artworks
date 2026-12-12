@@ -146,6 +146,10 @@ export class AnemoiEngine {
   frame: number
   grid: Grid
   glyphIndex: GlyphIndex
+  /** 绘制缓冲的 DPR 上限（壁纸里 4K + 高缩放时调低最省 GPU） */
+  maxDpr: number
+  /** 帧率上限：0 = 跟随刷新率 */
+  fpsCap: number
 
   palette: Palette
   stops: RGB[]
@@ -164,6 +168,13 @@ export class AnemoiEngine {
   frontList: number[]
   /** 这一屏的种子：决定云型、远山、草簇纹路、星座、鸟的编队…… */
   seed: number
+  // 帧率上限：刷新率由 rAF 自己探出来（探针只数 rAF，不受上限影响），
+  // 上限再吸附到刷新率的整数分之一，避免 144Hz 上 60 档跑出 3:2 抖动
+  private _refresh: number
+  private _frameInterval: number
+  private _probeStart: number
+  private _probeFrames: number
+  private _lastRender: number
   private _atlasKey: string
   private _cleanup: () => void
   // 低频随机事件：流星 / 鸟群 / 阵风
@@ -212,6 +223,13 @@ export class AnemoiEngine {
     this.time = 0
     this.dpr = 1
     this.frame = 0
+    this.maxDpr = 2
+    this.fpsCap = 0
+    this._refresh = 60
+    this._frameInterval = 0
+    this._probeStart = 0
+    this._probeFrames = 0
+    this._lastRender = 0
     this.grid = { cols: 1, rows: 1, horizonRow: 1 }
 
     const glyphIdx = (ch: string) => this.atlas.glyphOf(ch)
@@ -325,7 +343,7 @@ export class AnemoiEngine {
   resize() {
     const w = window.innerWidth
     const h = window.innerHeight
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2)
+    this.dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr)
     this.renderer.setPixelRatio(this.dpr)
     this.renderer.setSize(w, h, false)
     this.canvas.style.width = w + 'px'
@@ -597,6 +615,33 @@ export class AnemoiEngine {
     this.ascii.uniforms.uLens.value = Math.max(-0.6, Math.min(0.6, v))
   }
 
+  /**
+   * 帧率上限。0 = 跟随刷新率。
+   * 非 0 时吸附到「刷新率 / 整数」：60Hz 上限 24 就跑 20fps（3 帧一次），
+   * 而不是 2.5 帧一次那种忽快忽慢的节奏。
+   */
+  setFpsCap(cap: number) {
+    this.fpsCap = Math.max(0, cap || 0)
+    this.applyFrameGate()
+  }
+
+  /** 绘制缓冲的 DPR 上限（0.5 ~ 3）。壁纸默认 2；4K + 高缩放时建议 1 或 1.25 */
+  setMaxDpr(max: number) {
+    const next = Math.max(0.5, Math.min(3, max || 1))
+    if (Math.abs(next - this.maxDpr) < 1e-3) return
+    this.maxDpr = next
+    this.resize()
+  }
+
+  private applyFrameGate() {
+    if (!this.fpsCap || this.fpsCap >= this._refresh - 1) {
+      this._frameInterval = 0
+      return
+    }
+    const divisor = Math.max(1, Math.ceil(this._refresh / this.fpsCap))
+    this._frameInterval = (1000 * divisor) / this._refresh
+  }
+
   setPaused(paused: boolean) {
     this.paused = paused
     if (!paused) this.lastTs = 0
@@ -666,8 +711,32 @@ export class AnemoiEngine {
   start() {
     if (this.rafId) return
     this.lastTs = 0
+    this._lastRender = 0
     const loop = (ts: number) => {
       this.rafId = requestAnimationFrame(loop)
+
+      // 刷新率探针：只数 rAF 回调，不受帧率上限影响；探到之后才把上限算成整数分之一
+      if (this._probeFrames < 20) {
+        if (!this._probeStart) {
+          this._probeStart = ts
+        } else if (ts > this._probeStart) {
+          this._probeFrames++
+          if (this._probeFrames >= 20) {
+            const measured = (this._probeFrames * 1000) / (ts - this._probeStart)
+            if (measured > 20 && measured < 400) {
+              this._refresh = measured
+              this.applyFrameGate()
+            }
+          }
+        }
+      }
+
+      // 限帧：离上一帧还不够一个间隔就只排下一帧，不推进时间（dt 按真实时间算，速度不变）
+      if (this._frameInterval > 0 && this._lastRender > 0 && ts - this._lastRender < this._frameInterval - 1) {
+        return
+      }
+      this._lastRender = ts
+
       if (!this.lastTs) this.lastTs = ts
       const dt = Math.min((ts - this.lastTs) / 1000, 0.05)
       this.lastTs = ts
@@ -679,6 +748,7 @@ export class AnemoiEngine {
   stop() {
     if (this.rafId) cancelAnimationFrame(this.rafId)
     this.rafId = 0
+    this._lastRender = 0
   }
 
   dispose() {

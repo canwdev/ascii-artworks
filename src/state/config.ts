@@ -28,6 +28,8 @@ export interface Settings {
   hidden: boolean
   showTurbine: boolean
   celestial: CelestialMode // auto | sun | moon | off
+  fpsCap: number // 0 = 跟随刷新率；其余会吸附到刷新率的整数分之一，节奏才均匀
+  maxDpr: number // 绘制缓冲的 DPR 上限：4K + 高缩放下调低最省 GPU
   panelPos: Pos | null // 像素；null 表示默认位置（右侧贴边、与贴边图标同高）
   fabPos: Pos | null // 像素；null 表示贴右边、距底部 20%
 }
@@ -44,6 +46,8 @@ export const DEFAULT_SETTINGS: Settings = {
   hidden: false,
   showTurbine: true,
   celestial: 'auto',
+  fpsCap: 0,
+  maxDpr: 2,
   panelPos: null,
   fabPos: null,
 }

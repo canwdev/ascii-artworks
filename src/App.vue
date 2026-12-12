@@ -37,6 +37,8 @@ onMounted(() => {
   eng.setShowTurbine(settings.value.showTurbine)
   eng.setCelestial(settings.value.celestial)
   eng.setLens(settings.value.lens)
+  eng.setMaxDpr(settings.value.maxDpr)
+  eng.setFpsCap(settings.value.fpsCap)
   eng.start()
   if (!foreground.value) eng.stop()
   window.__anemoi = eng
@@ -96,10 +98,18 @@ watch(
   () => settings.value.lens,
   (v) => engine?.setLens(v),
 )
+watch(
+  () => settings.value.maxDpr,
+  (v) => engine?.setMaxDpr(v),
+)
+watch(
+  () => settings.value.fpsCap,
+  (v) => engine?.setFpsCap(v),
+)
 </script>
 
 <template>
-  <canvas id="ascii-canvas" ref="canvas" aria-label="ASCII 四季波纹麦田动态壁纸"></canvas>
+  <canvas id="ascii-canvas" ref="canvas" aria-label="anemoi · 一片会呼吸的 ASCII 麦田"></canvas>
 
   <HudPanel
     v-show="!settings.hidden"

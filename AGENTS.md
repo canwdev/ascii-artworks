@@ -14,6 +14,7 @@
 | `bun run dev` | 开发服务器（5173） |
 | `bun run typecheck` | `vue-tsc --noEmit` 类型检查 |
 | `bun run build` | 类型检查后产出 `dist/index.html`（单文件）+ `dist/favicon.png` |
+| `bun run preview:shot` | 用本机 Chrome + ffmpeg 重新生成 `public/preview.gif`（WE 动图封面） |
 
 ## 结构
 
@@ -26,6 +27,8 @@
 - `src/render/types.ts`：渲染层共享类型（格子布局、uniform 表、收集函数上下文）
 - `src/render/framing.ts`：构图取景线（黄金分割：地平线、风机位置）
 - `src/state/`：调色板（含 `RGB` / `Season` / `Palette` 等类型）、自动季节/光影、`useStorage` 设置
+- `src/state/wallpaper.ts`：Wallpaper Engine 用户属性 → `settings` 的桥（不另存 localStorage）
+- `public/project.json`：WE 项目描述 + 用户属性声明，原样进 `dist/`
 - `src/components/`：控制面板与贴边图标
 
 ## 硬约束
@@ -34,6 +37,7 @@
 2. **格子必须是整数设备像素**（`round(cellW * dpr)`），合成用 `texelFetch`；小数格宽会让字形发虚。
 3. **单文件、无 CDN**：不引入运行时网络依赖，产物要能在 `file://` 下直接打开。唯一例外是 `public/favicon.png`——它以独立文件随产物输出（`dist/favicon.png`），不再内联成 data URI。
 4. **设置只走 `settings`**：`anemoi.config.v2` 一个对象，由 `useStorage` 托管；不要另开 localStorage key。
+   WE 的 `public/project.json` 只负责**声明**属性，取值一律经 `src/state/wallpaper.ts` 写进 `settings`。
 5. **可见性由 `App.vue` 控制**：`useDocumentVisibility` + `useWindowFocus` → `engine.start()/stop()`；引擎内不要再加 `visibilitychange`。
 6. **类型保持干净**：`strict` 全开，`bun run build` 先跑 `vue-tsc`；不要用 `any` / `@ts-ignore` 压错误。
 7. **不要提交 `dist/`、`node_modules/`、截图**（已在 `.gitignore`）。
