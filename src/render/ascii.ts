@@ -3,7 +3,7 @@
 // 原版这里是每帧 9.4k 次 fillText + 8k 次 shadowBlur 状态切换。
 
 import * as THREE from 'three'
-import { QUAD_VS, SKYGRAD } from './glsl'
+import { QUAD_VS, HASH, SKYGRAD, CLOUDS } from './glsl'
 import type { Atlas } from './atlas'
 import type { Grid, UniformMap } from './types'
 
@@ -16,6 +16,8 @@ uniform float uDpr, uScan, uExposure;
 varying vec2 vUv;
 
 ${SKYGRAD}
+${HASH}
+${CLOUDS}
 
 void main() {
   // 格子与图集都是整数像素，全部用整数运算 + texelFetch 精确取点，
@@ -36,9 +38,12 @@ void main() {
   // 底色永远是那张竖直渐变（相当于原版每帧铺满的 fillRect），
   // 字符只是压在它上面的笔画——这样远处稀疏的麦秆才会透出底色。
   float row = uGrid.y - 1.0 - float(cellI.y);
-  float nx = (float(cellI.x) + 0.5) / uGrid.x;
   float ny = (row + 0.5) / uGrid.y;
-  vec3 bg = celestialGlowAt(skyGrad(ny), vec2(nx, ny));
+  // 云体与天体柔光要按像素算，不能按格子算：格子层的 alpha 只能存字形序号，
+  // 装不下「云有多厚」；这里用像素坐标才能出柔和的云，否则一整格就是一色块。
+  float nxPx = gl_FragCoord.x / uRes.x;
+  float nyPx = 1.0 - gl_FragCoord.y / uRes.y;
+  vec3 bg = cloudOver(celestialGlowAt(skyGrad(ny), vec2(nxPx, nyPx)), vec2(nxPx, nyPx));
   vec3 col = mix(bg, clamp(texel.rgb, 0.0, 4.0), coverage);
 
   // 与原版一致的暗角

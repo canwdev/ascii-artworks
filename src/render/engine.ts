@@ -72,6 +72,10 @@ function makeUniforms(atlas: Atlas) {
     uCelestialTint: { value: new THREE.Vector3(1, 0.94, 0.8) },
     uExposure: { value: 1 },
     uCloudColor: { value: new THREE.Vector3(1, 1, 1) },
+    // 云的随机种子：每次打开页面换一套云型（阈值也抖一点，云量随之变化）
+    uCloudSeed: {
+      value: new THREE.Vector3(Math.random() * 64, Math.random() * 64, Math.random()),
+    },
     uHillColor: { value: new THREE.Vector3(0.2, 0.2, 0.2) },
     uWheatShadow: { value: new THREE.Vector3(0.2, 0.1, 0.05) },
     uWheatBase: { value: new THREE.Vector3(0.8, 0.5, 0.2) },

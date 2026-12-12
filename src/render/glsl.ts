@@ -62,10 +62,12 @@ float rippleRing(vec2 nv) {
 float windWave(vec2 nv, float t) {
   float ws = uWindSpeed * uWindMul;
   float amp = uWaveAmp * uAmpMul;
+  // 无风：草回到直立静止（指针推挤和涟漪仍然有效）
+  float calm = smoothstep(0.0, 0.06, ws);
   float n = (vnoise(vec2(nv.x * 5.2 - t * 0.55 * ws, nv.y * 3.8 + t * 0.18)) - 0.5) * 0.9;
   float w1 = sin(nv.x * 10.5 - t * 2.1 * ws * uStiff + nv.y * 3.0);
   float w2 = sin(nv.x * 19.5 - t * 3.2 * ws * uStiff - nv.y * 4.5) * 0.5;
-  float wave = (n * 1.15 + w1 * 0.55 + w2 * 0.35) * amp;
+  float wave = (n * 1.15 + w1 * 0.55 + w2 * 0.35) * amp * calm;
 
   if (uPointer.w > 0.5) {
     vec2 d = nv - uPointer.xy;
@@ -116,4 +118,48 @@ vec3 celestialGlowAt(vec3 col, vec2 nv) {
   d.x *= 1.35;                                  // 按屏幕比例压一下横向，光斑才不成椭圆
   float glow = exp(-dot(d, d) / 0.018) * uCelestial.z;
   return col + uCelestialTint * glow * 0.24;
+}`
+
+// 云：两层值噪声叠出云团，再乘一层极低频团簇遮罩（让云成片出现、中间留出晴空）。
+// 天空层用它选字形，合成层用同一份密度把柔和的云体压进底色——
+// 格子层的 alpha 只能存字形序号，装不下「不透明度」，所以云的厚度只能走合成层。
+export const CLOUDS = /* glsl */ `
+uniform float uTime;
+uniform float uWindSpeed;
+uniform vec3 uCloudColor;
+uniform vec3 uCloudSeed;   // xy: 噪声域随机偏移, z: 阈值抖动（每次打开换个云型）
+
+float cloudNoise(vec2 p) {
+  return vnoise(p) * 0.70 + vnoise(p * 2.2 + vec2(7.3, 1.7)) * 0.30;
+}
+
+// x: 覆盖度 0..1，y: 云顶受光程度 -1..1
+vec2 cloudAt(vec2 nv) {
+  // 云有自己的底速：风力拉到 0 也留一丝极慢的漂移（约十分钟横穿一屏），
+  // 静止的画面上总有一点活着的东西。
+  float drift = uTime * (0.0016 + 0.012 * uWindSpeed);
+  vec2 cp = vec2((nv.x - drift) * 6.0, nv.y * 6.5) + uCloudSeed.xy;
+  float n = cloudNoise(cp);
+  float clump = smoothstep(0.36, 0.64, vnoise(vec2(cp.x * 0.35, cp.y * 0.45) + vec2(11.2, 4.4)));
+  float lo = 0.52 - uCloudSeed.z * 0.07;
+  float cov = smoothstep(lo, lo + 0.10, n) * clump;
+  float nUp = cloudNoise(cp + vec2(0.0, 0.32));
+  return vec2(cov, clamp((n - nUp) * 2.5, -1.0, 1.0));
+}
+
+// 把云压进底色。只跑在天空那一条带上，下面的麦田和天上的星都不用付这个钱。
+// 云的可见高度上限；贴到地平线的那一段必须淡到 0，否则会在天地交界处切出一条直线。
+#define CLOUD_RIM 0.355
+
+vec3 cloudOver(vec3 bg, vec2 nv) {
+  if (nv.y > CLOUD_RIM) return bg;
+  vec2 c = cloudAt(nv);
+  if (c.x <= 0.002) return bg;
+  // 云顶接光、云底压暗，只做明度差不去混白色：混白会让云发灏、脏。
+  vec3 ink = uCloudColor * mix(0.92, 1.05, 0.5 + c.y * 0.5);
+  // 云本身也带空气透视：往当下的天色靠，云和天空才连成一片而不是贴上去的一大块。
+  ink = mix(ink, bg, 0.2);
+  // 越低越淡，到地平线（CLOUD_RIM）时已经完全并进天色，不留切线
+  float fade = 1.0 - smoothstep(0.2, CLOUD_RIM, nv.y);
+  return mix(bg, ink, c.x * 0.68 * fade);
 }`

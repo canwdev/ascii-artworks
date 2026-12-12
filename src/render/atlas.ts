@@ -10,7 +10,7 @@ import * as THREE from 'three'
 import { SEASON_KEYS, SEASONS } from '../state/palette'
 
 export const RAMP = ' .:-+=o*#@'
-export const CLOUD_CHARS = ['.', '-', '~', '=', '~', '-']
+export const CLOUD_CHARS = ['.', '-', '~', '=', '=', '=']
 export const HILL_TOP_CHARS = ['_', '.']
 export const BINS = 8
 export const WEIGHTS = 4

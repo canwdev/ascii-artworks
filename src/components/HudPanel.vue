@@ -15,6 +15,9 @@ const emit = defineEmits<{ hide: [] }>()
 
 const REPO_URL = 'https://github.com/canwdev/ascii-artworks'
 
+// 风力拉到 0 = 无风：草静止、风车停转、云不飘。标签也跟着变
+const calmWind = computed(() => settings.value.windSpeed <= 0)
+
 const panelEl = ref<HTMLDivElement | null>(null)
 const gripEl = ref<HTMLDivElement | null>(null)
 
@@ -135,8 +138,8 @@ onMounted(async () => {
     <div class="sep"></div>
 
     <label class="slider">
-      <span>风力</span>
-      <input v-model.number="settings.windSpeed" type="range" min="0.2" max="2.8" step="0.1" aria-label="风力" />
+      <span>{{ calmWind ? '无风' : '风力' }}</span>
+      <input v-model.number="settings.windSpeed" type="range" min="0" max="2.8" step="0.1" aria-label="风力" />
     </label>
     <label class="slider">
       <span>波纹</span>

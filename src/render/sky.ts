@@ -2,19 +2,20 @@
 // 同时把该格该画哪个字形写进 alpha 通道。
 
 import * as THREE from 'three'
-import { QUAD_VS, HASH, SKYGRAD } from './glsl'
+import { QUAD_VS, HASH, SKYGRAD, CLOUDS } from './glsl'
 import type { UniformMap } from './types'
 
 const SKY_FS = /* glsl */ `
 uniform vec2 uGrid;
-uniform float uCols, uRows, uHorizon, uTime, uWindSpeed;
-uniform vec3 uCloudColor, uHillColor;
+uniform float uCols, uRows, uHorizon;
+uniform vec3 uHillColor;
 uniform float uCloudG[6];
 uniform float uHillTopA, uHillTopB, uHillBody;
 varying vec2 vUv;
 
 ${HASH}
 ${SKYGRAD}
+${CLOUDS}
 
 void main() {
   vec2 fc = floor(gl_FragCoord.xy);
@@ -24,29 +25,32 @@ void main() {
   float ny = (row + 0.5) / uRows;
 
   vec3 base = celestialGlowAt(skyGrad(ny), vec2(nx, ny));
-  vec3 rgb = base;
+  // 云体（厚薄）交给合成层，这里只负责在云厚的地方插字形，
+  // 于是云既有柔和的体积，又留一层 ASCII 纹理。
+  vec3 rgb = cloudOver(base, vec2(nx, ny));
   float gid = 0.0;                        // 0 = 空格
 
-  if (row < uHorizon && ny > 0.03 && ny < 0.35) {
-    float drift = nx - uTime * 0.012 * uWindSpeed;
-    float cn = sin(drift * 14.0 + ny * 9.0) + cos(drift * 23.0 - ny * 15.0) * 0.6;
-    if (cn > 0.86) {
-      float d = clamp((cn - 0.86) / 0.45, 0.0, 1.0);
-      gid = uCloudG[int(floor(d * 5.0))];
-      // 云层向地平线逐渐变薄、变亮，接住参考图里那种被光照透的云
-      float fade = clamp((0.35 - ny) / 0.2, 0.0, 1.0);
-      rgb = mix(base, uCloudColor, (0.4 + d * 0.42) * (0.55 + 0.45 * fade));
+  if (row < uHorizon) {
+    // 只在云的边缘撒一圈字形：云芯交给柔和的云体，被大字块盖住的云又像横线又像脏点。
+    // 贴近地平线的那几行不再出字，否则云体淡掉了、字还浮在天地交界处。
+    vec2 cloud = cloudAt(vec2(nx, ny));
+    if (cloud.x > 0.05 && cloud.x < 0.46 && ny < CLOUD_RIM - 0.06) {
+      float q = cloud.x / 0.46;
+      gid = uCloudG[q < 0.4 ? 0 : (q < 0.75 ? 2 : 3)];
+      rgb = mix(rgb, uCloudColor * 1.03, 0.18);
     }
   }
 
   if (row <= uHorizon) {
-    float hillH = floor(sin(nx * 7.2 + 0.6) * 1.6 + cos(nx * 15.0 - 1.2) * 0.9 + 1.8 + 0.5);
+    // 远山只是地平线上的一层雾中剪影：峰高收短，着墨也压到六成以下
+    float hillH = floor(sin(nx * 7.2 + 0.6) * 1.3 + cos(nx * 15.0 - 1.2) * 0.75 + 1.55 + 0.5);
     float topRow = uHorizon - max(0.0, hillH);
     if (row >= topRow) {
       gid = (row == topRow) ? (mod(col, 2.0) < 0.5 ? uHillTopA : uHillTopB) : uHillBody;
-      rgb = mix(base, uHillColor, 0.9);
-      // 山顶接一点地平线辉光，免得远山和天空之间出现硬边
-      rgb = mix(rgb, base, clamp(1.0 - (row - topRow) / 4.0, 0.0, 1.0) * 0.16);
+      rgb = mix(base, uHillColor, 0.46);
+      // 空气透视：越靠山脊越接近天空，整座山不再是一块实心包边
+      float haze = clamp(1.0 - (row - topRow) / 5.0, 0.0, 1.0);
+      rgb = mix(rgb, base, 0.34 + haze * 0.24);
     }
   }
 
