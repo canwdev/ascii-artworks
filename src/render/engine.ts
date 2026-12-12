@@ -2,7 +2,7 @@
 // 整场与屏幕分辨率解耦：4K 也只是多几次实例化，不会多出几万次文本绘制。
 
 import * as THREE from 'three'
-import { buildAtlas, CLOUD_CHARS, HILL_TOP_CHARS } from './atlas'
+import { buildAtlas, BINS, CLOUD_CHARS, HILL_TOP_CHARS } from './atlas'
 import type { Atlas } from './atlas'
 import { makeSky } from './sky'
 import type { SkyPass } from './sky'
@@ -106,6 +106,9 @@ function makeUniforms(atlas: Atlas) {
     uStalks: { value: new Float32Array(4) },
     uStalkCount: { value: 4 },
     uStrokeBase: { value: atlas.strokeBase },
+    // 笔画档数与档宽：麦田片元着色器按 bend 取档，必须与图集的 BINS 一致
+    uBins: { value: BINS },
+    uBinStep: { value: Math.PI / BINS },
     // 暗角：x = 强度，y = 衰减指数，z = 范围。随时刻连续变化
     uVignette: { value: new THREE.Vector3(0.14, 1.6, 2.4) },
   }
@@ -589,7 +592,7 @@ export class AnemoiEngine {
     this.resize()
   }
 
-  /** 镜头畸变：0 = 不变；>0 凸（桶形），<0 凹（枕形），四角往中间收 / 往两边撑 */
+  /** 镜头畸变：0 = 不变；>0 凹（地平线弯成 ∪），<0 凸（弯成 ∩）；只弯竖直方向，不动竖边 */
   setLens(v: number) {
     this.ascii.uniforms.uLens.value = Math.max(-0.6, Math.min(0.6, v))
   }

@@ -39,6 +39,7 @@ varying float vGlow;
 void main() {
   vec3 c = vColor;
   if (vGlow > 0.0) c *= 1.0 + 0.2 * vGlow;
+  // 字形序号走 alpha 通道的 8 位精度 → 图集最多 255 个字模（见 atlas.ts 的 GLYPH_LIMIT）
   gl_FragColor = vec4(clamp(c, 0.0, 6.0), vGlyph / 255.0);
 }`
 

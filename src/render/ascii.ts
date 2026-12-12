@@ -21,24 +21,29 @@ ${HASH}
 ${CLOUDS}
 
 void main() {
-  // 镜头畸变：按半径移动采样点，0 = 不变形。
-  // uLens > 0：采样点往中心收（凸 / 桶形，中间鼓起、四周收紧）；
-  // uLens < 0：采样点往画面外推（凹 / 枕形，四周拉力，地平线两侧向上爬）。
-  // 半径按宽高比归一化，宽屏才不会被拉成椭圆；四角处 r² = 1。
+  // 镜头畸变：只沿竖直方向缩放，横坐标一个像素不动 —— 竖边永远笔直，
+  // 左右两边不会被拽起来（那是径向畸变的毛病）。
+  // 缩放量按抛物线取（浅圆弧）：中间 1:1，越靠边越弯，两端没有竖直切线。
   float aspect = uRes.x / uRes.y;
   vec2 p = (gl_FragCoord.xy / uRes - 0.5) * vec2(aspect, 1.0);
-  vec2 corner = vec2(aspect * 0.5, 0.5);
-  float r2 = dot(p, p) / dot(corner, corner);
-  // 往外的那个方向会采样到画面外：按最坏的角点归一化，四角原地不动，中间那段才有形变
-  float f = (1.0 - uLens * r2) / (1.0 + max(-uLens, 0.0));
-  vec2 q = p * f;
+  float nx = clamp(p.x / (aspect * 0.5), -1.0, 1.0);
+  float edge = nx * nx;                      // 0 在中间，1 在两边
+  // 强度增益：滑块值按 1:1 画只有两三个像素的弯曲，看不出弧线。
+  // 两侧不同档：凹（∪，很深的碗）要能拉满，允许到 1.8（两端纵向撑开约 2.8 倍）；
+  // 凸（∩）保持 0.9，再大就会把天顶那一条抽出屏幕。
+  float k = clamp(uLens * 3.0, -0.9, 1.8);
+  // k > 0（凹）：压两端 → 两端撑开，地平线两端抬起、中间沉底，弧成 ∪；
+  // k < 0（凸）：压中间 → 中间撑开，地平线中间拱起，弧成 ∩。
+  // 缩放恒 ≤ 1，采样点永远落在画面内，不会把边缘拖出屏幕。
+  float s = 1.0 / (1.0 + max(k, 0.0) * edge + max(-k, 0.0) * (1.0 - edge));
+  vec2 q = vec2(p.x, p.y * s);
   q.x /= aspect;
   vec2 src = (q + 0.5) * uRes;              // 畸变后的设备像素坐标
 
   // 格子与图集都是整数像素，全部用整数运算 + texelFetch 精确取点，
   // 不做任何过滤——这样字形和浏览器直接 fillText 一样锐利。
   // 畸变只改「取哪一格 / 格内哪个像素」，格内偏移仍是整数，
-  // 所以字不会发虚，只是靠边的一圈会被轻轻收窄（和镜头一样）。
+  // 所以字不会发虚，只是靠边的那几列会被竖直拉长一点。
   ivec2 cellSize = ivec2(int(uCellPx.x), int(uCellPx.y));
   ivec2 sp = ivec2(floor(src));
   ivec2 cellI = clamp(sp / cellSize, ivec2(0), ivec2(uGrid) - 1);
@@ -116,7 +121,7 @@ export function makeAsciiPass(U: UniformMap, atlas: Atlas): AsciiPass {
     uTileH: { value: atlas.tileH },
     uDpr: { value: 1 },
     uScan: { value: 0.92 },
-    // 镜头畸变强度：四角处采样点向内收的比例（0 = 关掉）
+    // 镜头畸变强度：>0 = 凹（碗形，地平线中间下沉），<0 = 凸（中间鼓起）
     uLens: { value: 0.16 },
   }
   const material = new THREE.ShaderMaterial({

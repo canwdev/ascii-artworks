@@ -23,7 +23,7 @@ export interface Settings {
   windSpeed: number
   waveAmp: number
   fontSize: number
-  lens: number // 镜头畸变：0 = 不变形，>0 凸（桶形）、<0 凹（枕形）
+  lens: number // 镜头畸变：0 = 不变形，>0 凹（地平线 ∪）、<0 凸（地平线 ∩）
   paused: boolean
   hidden: boolean
   showTurbine: boolean

@@ -1,5 +1,5 @@
 // 麦田层：一株 = 一格。风场在顶点着色器里算（原本每帧 8.3k 次 CPU 噪声），
-// 字符由 bend 选 8 个角度的笔画（living-ascii 的图集思路），
+// 字符由 bend 选 BINS 个角度的笔画（living-ascii 的图集思路），
 // 每格只跑一个片元，整层与屏分辨率无关。
 
 import * as THREE from 'three'
@@ -68,6 +68,9 @@ void main() {
 
 const FIELD_FS = /* glsl */ `
 uniform float uHorizon, uStrokeBase, uHeadCount, uStalkCount;
+// 笔画档数 / 档宽：与图集的 BINS 同源（uBinStep = PI / uBins），
+// 写死在着色器里就会和图集脱钩
+uniform float uBins, uBinStep;
 // 涟漪把字换档用（与顶点着色器里的 uTime 是同一个 uniform）
 uniform float uTime;
 uniform float uHeads[6];
@@ -103,9 +106,9 @@ void main() {
     // 弯下去的株：交给笔画图集，bend 决定角度、depth 决定粗细，
     // 于是同一个字符会随草叶连续转向（living-ascii 的做法）
     float ang = 1.5707963 - bend * 0.95;
-    float bin = mod(floor(ang / 0.3926991 + 0.5), 8.0);
+    float bin = mod(floor(ang / uBinStep + 0.5), uBins);
     float wgt = depth < 0.35 ? 0.0 : (depth < 0.65 ? 1.0 : (depth < 0.85 ? 2.0 : 3.0));
-    idx = uStrokeBase + wgt * 8.0 + bin;
+    idx = uStrokeBase + wgt * uBins + bin;
   }
 
   // 涟漪推过时，字符得跟着「动」：环里的每一格每隔一小会儿换一档字形，
@@ -114,13 +117,13 @@ void main() {
   float rippleStep = smoothstep(0.4, 0.78, vRipple);
   if (rippleStep > 0.02) {
     float beat = floor(uTime * 6.0 + h * 11.0 + depth * 4.0);
-    float ringAng = 1.5707963 - bend * 0.95 + mod(beat, 4.0) * 0.3926991;
-    float ringBin = mod(floor(ringAng / 0.3926991 + 0.5), 8.0);
+    float ringAng = 1.5707963 - bend * 0.95 + mod(beat, 4.0) * uBinStep;
+    float ringBin = mod(floor(ringAng / uBinStep + 0.5), uBins);
     float ringWgt = mod(beat, 4.0);
     // 三分之二的时间用笔画族（连续的粗细 / 角度），三分之一换成当季字符（当季穗头池）：
     // 两者交替，字符的“形状”本身也在变，不只是笔画抖动。
     float headPick = uHeads[int(mod(beat, uHeadCount))];
-    idx = mod(beat, 3.0) < 1.0 ? headPick : (uStrokeBase + ringWgt * 8.0 + ringBin);
+    idx = mod(beat, 3.0) < 1.0 ? headPick : (uStrokeBase + ringWgt * uBins + ringBin);
   }
 
   // 穗头是受光的尖，茎是身后的体：两者之间的明暗差就是田的质感

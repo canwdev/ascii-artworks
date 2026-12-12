@@ -13,8 +13,11 @@ import { GOLDEN, GOLDEN_TINY } from './framing'
 import { TAU, chance, int, range, stream } from './random'
 import type { Rng } from './random'
 import { MAX_RIPPLES } from './glsl'
+import { BINS } from './atlas'
 
-const STROKE_BIN = Math.PI / 8
+// 笔画档宽与图集里的 BINS 必须同一份数据：写死 8 的话，
+// 图集多出来的档位永远取不到，叶片会随机落到别的角度上
+const STROKE_BIN = Math.PI / BINS
 const SYNODIC_DAYS = 29.530588853
 const NEW_MOON_MS = Date.UTC(2000, 0, 6, 18, 24)
 const DAY_MS = 86_400_000
@@ -165,11 +168,11 @@ function moonPhase(date: Date = new Date()): number {
 export function strokeBinForAngle(angleDown: number): number {
   // angleDown: 屏幕坐标（y 向下）里的叶片角度；图集按 y 向上建立
   const norm = ((angleDown % Math.PI) + Math.PI) % Math.PI
-  return Math.round((Math.PI - norm) / STROKE_BIN) % 8
+  return Math.round((Math.PI - norm) / STROKE_BIN) % BINS
 }
 
 export function strokeGlyphForAngle(angleDown: number, strokeBase: number, weight = 2): number {
-  return strokeBase + weight * 8 + strokeBinForAngle(angleDown)
+  return strokeBase + weight * BINS + strokeBinForAngle(angleDown)
 }
 
 /**
@@ -583,8 +586,8 @@ export function createEntities(): Entities {
       const cosA = Math.cos(ang)
       const sinA = Math.sin(ang)
       const bin = strokeBinForAngle(ang)
-      const gBlade = ctx.strokeBase + 2 * 8 + bin
-      const gHalo = ctx.strokeBase + 3 * 8 + bin
+      const gBlade = ctx.strokeBase + 2 * BINS + bin
+      const gHalo = ctx.strokeBase + 3 * BINS + bin
       for (let i = 1; i <= steps; i++) {
         const dist = (i / steps) * bladeLenPx
         const px = hubX + cosA * dist
@@ -672,7 +675,7 @@ export function createEntities(): Entities {
           if (row < 0 || row >= horizonRow - 1 || col < 0 || col >= cols) continue
           if (i === 0) {
             const headA = 0.55 + 0.45 * life
-            push(out, col, row, ctx.strokeBase + 3 * 8 + bin, mixColor(bgAt(row), headTint, life * 0.85), 1)
+            push(out, col, row, ctx.strokeBase + 3 * BINS + bin, mixColor(bgAt(row), headTint, life * 0.85), 1)
             push(out, col, row, atlasIndex['@'], scale(mixColor(bgAt(row), headTint, headA), 1.3), 1)
             continue
           }

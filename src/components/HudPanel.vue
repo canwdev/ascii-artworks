@@ -37,9 +37,9 @@ const calmWind = computed(() => Math.abs(settings.value.windSpeed) < 0.05)
 // 负值 = 向左吹（西风），正值 = 向右吹（东风）
 const windLabel = computed(() => (calmWind.value ? '无风' : settings.value.windSpeed < 0 ? '西风' : '东风'))
 
-// 畸变滑块：左凹右凸，中间是平的
+// 畸变滑块：左凸（地平线 ∩）右凹（地平线 ∪），中间是平的
 const lensLabel = computed(() =>
-  Math.abs(settings.value.lens) < 0.005 ? '畸变' : settings.value.lens > 0 ? '凸' : '凹',
+  Math.abs(settings.value.lens) < 0.005 ? '畸变' : settings.value.lens > 0 ? '凹' : '凸',
 )
 
 const panelEl = ref<HTMLDivElement | null>(null)
@@ -197,7 +197,7 @@ onMounted(async () => {
     </label>
     <label class="slider">
       <span :title="lensLabel">{{ lensLabel }}</span>
-      <input v-model.number="settings.lens" type="range" min="-0.4" max="0.4" step="0.01" aria-label="镜头畸变（左凹右凸）" />
+      <input v-model.number="settings.lens" type="range" min="-0.4" max="0.6" step="0.01" aria-label="镜头畸变（左凸右凹）" />
     </label>
 
     <div class="sep"></div>
