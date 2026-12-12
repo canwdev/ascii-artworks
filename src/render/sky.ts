@@ -2,7 +2,8 @@
 // 同时把该格该画哪个字形写进 alpha 通道。
 
 import * as THREE from 'three'
-import { QUAD_VS, HASH, SKYGRAD } from './glsl.js'
+import { QUAD_VS, HASH, SKYGRAD } from './glsl'
+import type { UniformMap } from './types'
 
 const SKY_FS = /* glsl */ `
 uniform vec2 uGrid;
@@ -48,7 +49,14 @@ void main() {
   gl_FragColor = vec4(rgb, gid / 255.0);
 }`
 
-export function makeSky(U) {
+export interface SkyPass {
+  scene: THREE.Scene
+  camera: THREE.OrthographicCamera
+  mesh: THREE.Mesh
+  material: THREE.ShaderMaterial
+}
+
+export function makeSky(U: UniformMap): SkyPass {
   const material = new THREE.ShaderMaterial({
     uniforms: U,
     vertexShader: QUAD_VS,

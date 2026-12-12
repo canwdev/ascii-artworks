@@ -1,11 +1,11 @@
-<script setup>
+<script setup lang="ts">
 import { nextTick, onMounted, ref, watch } from 'vue'
 import { useDraggable, useEventListener, useThrottleFn } from '@vueuse/core'
-import { settings } from '../state/config.js'
+import { settings } from '../state/config'
 
-const emit = defineEmits(['show'])
+const emit = defineEmits<{ show: [] }>()
 
-const fabEl = ref(null)
+const fabEl = ref<HTMLButtonElement | null>(null)
 const MARGIN = 12
 
 const { x, y, style, isDragging } = useDraggable(fabEl, {
@@ -72,15 +72,15 @@ watch(
 )
 
 // 拖完松手不应该顺带触发「展开」
-let downAt = null
+let downAt: { x: number; y: number } | null = null
 let moved = false
 
-function onPointerDown(e) {
+function onPointerDown(e: PointerEvent) {
   downAt = { x: e.clientX, y: e.clientY }
   moved = false
 }
 
-function onPointerUp(e) {
+function onPointerUp(e: PointerEvent) {
   if (!downAt) return
   moved = Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 4
   downAt = null

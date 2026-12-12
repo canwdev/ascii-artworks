@@ -3,7 +3,9 @@
 // 原版这里是每帧 9.4k 次 fillText + 8k 次 shadowBlur 状态切换。
 
 import * as THREE from 'three'
-import { QUAD_VS, SKYGRAD } from './glsl.js'
+import { QUAD_VS, SKYGRAD } from './glsl'
+import type { Atlas } from './atlas'
+import type { Grid, UniformMap } from './types'
 
 const ASCII_FS = /* glsl */ `
 uniform sampler2D tCells, tAtlas;
@@ -48,8 +50,32 @@ void main() {
   gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }`
 
-export function makeAsciiPass(U, atlas) {
-  const uniforms = {
+export interface AsciiUniforms extends UniformMap {
+  tCells: { value: THREE.Texture | null }
+  tAtlas: { value: THREE.Texture }
+  uCellPx: { value: THREE.Vector2 }
+  uRes: { value: THREE.Vector2 }
+  uAtlasPitch: { value: number }
+  uAtlasPad: { value: number }
+  uTileW: { value: number }
+  uTileH: { value: number }
+  uDpr: { value: number }
+  uScan: { value: number }
+}
+
+export interface AsciiPass {
+  scene: THREE.Scene
+  camera: THREE.OrthographicCamera
+  mesh: THREE.Mesh
+  material: THREE.ShaderMaterial
+  uniforms: AsciiUniforms
+  setSize(res: THREE.Vector2, cellPx: THREE.Vector2, grid: Grid): void
+  setSource(texture: THREE.Texture | null): void
+  setAtlas(atlas: Atlas): void
+}
+
+export function makeAsciiPass(U: UniformMap, atlas: Atlas): AsciiPass {
+  const uniforms: AsciiUniforms = {
     ...U,
     tCells: { value: null },
     tAtlas: { value: atlas.texture },
@@ -89,12 +115,12 @@ export function makeAsciiPass(U, atlas) {
     setSource(texture) {
       uniforms.tCells.value = texture
     },
-    setAtlas(atlas) {
-      uniforms.tAtlas.value = atlas.texture
-      uniforms.uAtlasPitch.value = atlas.pitch
-      uniforms.uAtlasPad.value = atlas.pad
-      uniforms.uTileW.value = atlas.tileW
-      uniforms.uTileH.value = atlas.tileH
+    setAtlas(next) {
+      uniforms.tAtlas.value = next.texture
+      uniforms.uAtlasPitch.value = next.pitch
+      uniforms.uAtlasPad.value = next.pad
+      uniforms.uTileW.value = next.tileW
+      uniforms.uTileH.value = next.tileH
     },
   }
 }

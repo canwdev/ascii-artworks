@@ -3,10 +3,11 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "ASCII 四季波纹麦田壁纸 · three.js instanced field + glyph atlas (Vite + Vue 3)",
+  "description": "ASCII 四季波纹麦田壁纸 · three.js instanced field + glyph atlas (Vite + Vue 3 + TypeScript)",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vue-tsc --noEmit && vite build",
+    "typecheck": "vue-tsc --noEmit",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -15,8 +16,11 @@
     "vue": "^3.5.47"
   },
   "devDependencies": {
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-vue": "^6.1.1",
+    "typescript": "^5.9.3",
     "vite": "^8.4.2",
-    "vite-plugin-singlefile": "^2.3.4"
+    "vite-plugin-singlefile": "^2.3.4",
+    "vue-tsc": "^3.1.4"
   }
 }

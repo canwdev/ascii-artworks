@@ -1,17 +1,18 @@
-<script setup>
+<script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useDocumentVisibility, useNow, useWindowFocus } from '@vueuse/core'
-import { AnemoiEngine } from './render/engine.js'
-import { settings } from './state/config.js'
-import { autoLightKey, autoSeasonKey } from './state/auto.js'
+import { useDocumentVisibility, useIntervalFn, useNow, useWindowFocus } from '@vueuse/core'
+import { AnemoiEngine } from './render/engine'
+import { settings } from './state/config'
+import { autoLightKey, autoSeasonKey } from './state/auto'
 import HudPanel from './components/HudPanel.vue'
 import FabButton from './components/FabButton.vue'
 
-const canvas = ref(null)
-let engine = null
+const canvas = ref<HTMLCanvasElement | null>(null)
+let engine: AnemoiEngine | null = null
 
 // 自动模式每 30 秒重算一次：跨过整点会自动换光影，跨月自动换季（带 1.5s 渐变）
-const now = useNow({ interval: 30_000 })
+// （vueuse v15 的 useNow 不再收 interval，改由 scheduler 控制刷新节奏）
+const now = useNow({ scheduler: (cb) => useIntervalFn(cb, 30_000, { immediate: true }) })
 // 页面不可见（切到后台标签页）或窗口失焦时自动暂停，回到前台自动继续
 const visibility = useDocumentVisibility()
 const focused = useWindowFocus()
@@ -21,24 +22,26 @@ const seasonKey = computed(() => (settings.value.season === 'auto' ? autoSeasonK
 const lightKey = computed(() => (settings.value.light === 'auto' ? autoLightKey(now.value) : settings.value.light))
 
 onMounted(() => {
-  engine = new AnemoiEngine(canvas.value)
-  engine.setSeason(seasonKey.value)
-  engine.setLight(lightKey.value)
-  engine.setWindSpeed(settings.value.windSpeed)
-  engine.setWaveAmp(settings.value.waveAmp)
-  engine.setDensity(settings.value.fontSize)
-  engine.setPaused(settings.value.paused)
-  engine.setLightAuto(settings.value.light === 'auto')
-  engine.setShowTurbine(settings.value.showTurbine)
-  engine.setCelestial(settings.value.celestial)
-  engine.start()
-  if (!foreground.value) engine.stop()
-  window.__anemoi = engine
+  const eng = new AnemoiEngine(canvas.value as HTMLCanvasElement)
+  engine = eng
+  eng.setSeason(seasonKey.value)
+  eng.setLight(lightKey.value)
+  eng.setWindSpeed(settings.value.windSpeed)
+  eng.setWaveAmp(settings.value.waveAmp)
+  eng.setDensity(settings.value.fontSize)
+  eng.setPaused(settings.value.paused)
+  eng.setLightAuto(settings.value.light === 'auto')
+  eng.setShowTurbine(settings.value.showTurbine)
+  eng.setCelestial(settings.value.celestial)
+  eng.start()
+  if (!foreground.value) eng.stop()
+  window.__anemoi = eng
 })
 
 onUnmounted(() => {
   engine?.dispose()
   engine = null
+  window.__anemoi = undefined
 })
 
 watch(foreground, (on) => {

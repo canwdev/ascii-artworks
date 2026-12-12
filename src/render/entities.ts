@@ -2,44 +2,108 @@
 // 原版这里每帧要跑几百次 fillText 并开着 shadowBlur；
 // 现在只把「哪一格、画哪个字形、什么颜色」摊平成实例数据，一次上传。
 
-import { CONSTELLATIONS, mixColor, gradientAt, clamp } from '../state/palette.js'
-import { isDayLight } from '../state/auto.js'
+import { CONSTELLATIONS, mixColor, gradientAt, clamp } from '../state/palette'
+import type { RGB } from '../state/palette'
+import { isDayLight } from '../state/auto'
+import type { EntityUpdateCtx, Grid, RenderCtx } from './types'
 
 const STROKE_BIN = Math.PI / 8
 const SYNODIC_DAYS = 29.530588853
 const NEW_MOON_MS = Date.UTC(2000, 0, 6, 18, 24)
 const DAY_MS = 86_400_000
 
+interface Star {
+  x: number
+  y: number
+  phase: number
+  speed: number
+  ch: string
+}
+
+interface Mote {
+  x: number
+  y: number
+  vx: number
+  vy: number
+  phase: number
+  ch: string
+}
+
+interface WeatherBit {
+  x: number
+  y: number
+  speed: number
+  phase: number
+  ch: string
+}
+
+interface Bird {
+  x: number
+  y: number
+  speed: number
+  phase: number
+}
+
+interface Disturbed {
+  x: number
+  y: number
+  vx: number
+  vy: number
+  life: number
+  ch: string
+}
+
+export interface Ripple {
+  x: number
+  y: number
+  radius: number
+  speed: number
+  strength: number
+  life: number
+}
+
+export interface Entities {
+  init(grid: Grid): void
+  update(dt: number, ctx: EntityUpdateCtx): void
+  addRipple(nx: number, ny: number, strength?: number): void
+  spawnDisturbed(nx: number, ny: number, count: number, windSpeed: number): void
+  collectCelestial(ctx: RenderCtx, out: number[]): void
+  collectTurbine(ctx: RenderCtx, out: number[]): void
+  collectFront(ctx: RenderCtx, out: number[]): void
+  ripples: Ripple[]
+  readonly turbineAngle: number
+}
+
 // 0 = 新月，0.5 = 满月；按真实日期算，不需要额外状态
-function moonPhase(date = new Date()) {
+function moonPhase(date: Date = new Date()): number {
   const p = ((date.getTime() - NEW_MOON_MS) / DAY_MS / SYNODIC_DAYS) % 1
   return p < 0 ? p + 1 : p
 }
 
-export function strokeBinForAngle(angleDown) {
+export function strokeBinForAngle(angleDown: number): number {
   // angleDown: 屏幕坐标（y 向下）里的叶片角度；图集按 y 向上建立
   const norm = ((angleDown % Math.PI) + Math.PI) % Math.PI
   return Math.round((Math.PI - norm) / STROKE_BIN) % 8
 }
 
-export function strokeGlyphForAngle(angleDown, strokeBase, weight = 2) {
+export function strokeGlyphForAngle(angleDown: number, strokeBase: number, weight = 2): number {
   return strokeBase + weight * 8 + strokeBinForAngle(angleDown)
 }
 
-export function createEntities() {
-  const stars = []
-  const motes = []
-  const weather = []
-  const birds = [
+export function createEntities(): Entities {
+  const stars: Star[] = []
+  const motes: Mote[] = []
+  const weather: WeatherBit[] = []
+  const birds: Bird[] = [
     { x: -0.08, y: 0.14, speed: 0.045, phase: 0.0 },
     { x: -0.14, y: 0.17, speed: 0.043, phase: 1.4 },
     { x: -0.11, y: 0.12, speed: 0.047, phase: 2.5 },
   ]
-  const disturbed = []
-  const ripples = []
+  const disturbed: Disturbed[] = []
+  const ripples: Ripple[] = []
   let turbineAngle = 0
 
-  function init(grid) {
+  function init(grid: Grid) {
     stars.length = 0
     const starCount = Math.max(30, Math.floor(grid.cols * 0.5))
     for (let i = 0; i < starCount; i++) {
@@ -82,12 +146,12 @@ export function createEntities() {
     ripples.length = 0
   }
 
-  function addRipple(nx, ny, strength) {
+  function addRipple(nx: number, ny: number, strength?: number) {
     ripples.push({ x: nx, y: ny, radius: 0.01, speed: 0.38, strength: strength || 1, life: 1 })
     if (ripples.length > 8) ripples.shift()
   }
 
-  function spawnDisturbed(nx, ny, count, windSpeed) {
+  function spawnDisturbed(nx: number, ny: number, count: number, windSpeed: number) {
     if (ny < 0.34) return
     for (let i = 0; i < count; i++) {
       const angle = Math.random() * Math.PI * 2
@@ -104,7 +168,7 @@ export function createEntities() {
     if (disturbed.length > 90) disturbed.splice(0, disturbed.length - 90)
   }
 
-  function update(dt, ctx) {
+  function update(dt: number, ctx: EntityUpdateCtx) {
     turbineAngle += dt * ctx.windSpeed * ctx.palette.windMul * 2.1
 
     for (let i = ripples.length - 1; i >= 0; i--) {
@@ -165,12 +229,12 @@ export function createEntities() {
     }
   }
 
-  function push(out, col, row, glyph, color, glow) {
+  function push(out: number[], col: number, row: number, glyph: number, color: RGB, glow: number) {
     out.push(col, row, glyph, color[0] / 255, color[1] / 255, color[2] / 255, glow)
   }
 
   // 太阳 / 月亮：画在风机之前（叶片压在它上面），按当前时刻落在天空弧线上
-  function collectCelestial(ctx, out) {
+  function collectCelestial(ctx: RenderCtx, out: number[]) {
     const { celestial, lightKey, hour, grid, cellW, cellH, w, h, palette, stops, atlasIndex } = ctx
     if (!celestial || celestial === 'off') return
 
@@ -223,12 +287,12 @@ export function createEntities() {
   }
 
   // 风机画在麦田之前（麦子会挡住塔基），所以单独一趟
-  function collectTurbine(ctx, out) {
+  function collectTurbine(ctx: RenderCtx, out: number[]) {
     const { grid, cellW, cellH, w, h, palette, atlasIndex } = ctx
     const { cols, rows, horizonRow } = grid
     const isNight = palette.starAlpha > 0.45
-    const towerMain = isNight ? [215, 228, 245] : [255, 255, 255]
-    const towerShade = isNight ? [168, 186, 212] : [232, 238, 244]
+    const towerMain: RGB = isNight ? [215, 228, 245] : [255, 255, 255]
+    const towerShade: RGB = isNight ? [168, 186, 212] : [232, 238, 244]
 
     const hubCol = Math.floor(cols * 0.8)
     const baseRow = Math.min(rows - 4, horizonRow + Math.max(4, Math.floor(rows * 0.08)))
@@ -287,11 +351,11 @@ export function createEntities() {
   }
 
   // 星、星座、鸟、天气、萤火：麦田之后画，永远在最上层
-  function collectFront(ctx, out) {
+  function collectFront(ctx: RenderCtx, out: number[]) {
     const { grid, palette, stops, atlasIndex, time } = ctx
     const { cols, rows, horizonRow } = grid
 
-    const bgAt = (row) => gradientAt(stops, (row + 0.5) / rows)
+    const bgAt = (row: number) => gradientAt(stops, (row + 0.5) / rows)
 
     if (palette.starAlpha > 0.02) {
       for (const s of stars) {

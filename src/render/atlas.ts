@@ -7,7 +7,7 @@
 //   2. living-ascii 的笔画族：8 个角度 × 4 档粗细，麦浪与叶片都按 bend 取一件
 
 import * as THREE from 'three'
-import { SEASONS } from '../state/palette.js'
+import { SEASON_KEYS, SEASONS } from '../state/palette'
 
 export const RAMP = ' .:-+=o*#@'
 export const CLOUD_CHARS = ['.', '-', '~', '=', '~', '-']
@@ -20,10 +20,34 @@ const PAD = 4
 const FONT_STACK =
   '"JetBrains Mono", "Fira Code", "SF Mono", "Cascadia Code", Consolas, monospace'
 
-function collectChars() {
-  const list = []
-  const seen = new Set()
-  const add = (ch) => {
+export interface AtlasOptions {
+  tileW?: number
+  tileH?: number
+  fontPx?: number
+}
+
+export interface Atlas {
+  texture: THREE.CanvasTexture
+  canvas: HTMLCanvasElement
+  count: number
+  chars: string[]
+  charIndex: Map<string, number>
+  strokeBase: number
+  bins: number
+  weights: number
+  tileW: number
+  tileH: number
+  pad: number
+  pitch: number
+  atlasW: number
+  atlasH: number
+  glyphOf: (ch: string) => number
+}
+
+function collectChars(): string[] {
+  const list: string[] = []
+  const seen = new Set<string>()
+  const add = (ch: string) => {
     if (!ch || seen.has(ch)) return
     seen.add(ch)
     list.push(ch)
@@ -32,7 +56,7 @@ function collectChars() {
   for (const ch of CLOUD_CHARS) add(ch)
   for (const ch of HILL_TOP_CHARS) add(ch)
   for (const ch of ['^', '(', ')', '/', '\\', '|', 'l', '!', ';', 'i', ':', 'v', 'w', 'c', '·', '+', '@']) add(ch)
-  for (const key of Object.keys(SEASONS)) {
+  for (const key of SEASON_KEYS) {
     for (const ch of SEASONS[key].heads) add(ch)
     for (const ch of SEASONS[key].stalks) add(ch)
   }
@@ -42,7 +66,14 @@ function collectChars() {
 const CHARS = collectChars()
 const CHAR_INDEX = new Map(CHARS.map((ch, i) => [ch, i]))
 
-function drawStroke(ctx, cx, cy, bin, weight, tileW) {
+function drawStroke(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  bin: number,
+  weight: number,
+  tileW: number,
+) {
   const theta = (bin / BINS) * Math.PI
   const dx = Math.cos(theta)
   const dy = -Math.sin(theta) // canvas y 向下
@@ -56,7 +87,7 @@ function drawStroke(ctx, cx, cy, bin, weight, tileW) {
   ctx.stroke()
 }
 
-export function buildAtlas({ tileW = 9, tileH = 16, fontPx = 14 } = {}) {
+export function buildAtlas({ tileW = 9, tileH = 16, fontPx = 14 }: AtlasOptions = {}): Atlas {
   const strokeBase = CHARS.length
   const count = strokeBase + BINS * WEIGHTS
   const pitch = tileW + PAD * 2
@@ -67,6 +98,7 @@ export function buildAtlas({ tileW = 9, tileH = 16, fontPx = 14 } = {}) {
   canvas.width = atlasW
   canvas.height = atlasH
   const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('2D canvas context unavailable')
   ctx.clearRect(0, 0, atlasW, atlasH)
   ctx.fillStyle = '#fff'
   ctx.textAlign = 'left'
@@ -113,6 +145,6 @@ export function buildAtlas({ tileW = 9, tileH = 16, fontPx = 14 } = {}) {
     pitch,
     atlasW,
     atlasH,
-    glyphOf: (ch) => (CHAR_INDEX.has(ch) ? CHAR_INDEX.get(ch) : 0),
+    glyphOf: (ch: string) => CHAR_INDEX.get(ch) ?? 0,
   }
 }

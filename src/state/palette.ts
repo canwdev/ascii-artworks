@@ -1,7 +1,74 @@
 // 四季 × 五光位 调色板。数值与原版 anemoi.html 保持一致，
 // 只把每个季节的角色表（heads / stalks）单独抽出来供 GPU 图集查表用。
 
-export const SEASONS = {
+export type RGB = [number, number, number]
+
+export type SeasonKey = 'spring' | 'summer' | 'autumn' | 'winter'
+export type LightKey = 'noon' | 'midday' | 'pinkdusk' | 'sunset' | 'night'
+export type WeatherType = 'rain' | 'snow' | 'leaves' | 'firefly'
+
+export interface Season {
+  label: string
+  bgTint: RGB
+  wheatShadow: RGB
+  wheatBase: RGB
+  wheatCrest: RGB
+  hillColor: RGB
+  moteColor: RGB
+  weatherColor: RGB
+  sparsity: number
+  windMul: number
+  ampMul: number
+  stiffness: number
+  heads: string[]
+  stalks: string[]
+  weatherType: WeatherType
+  accent: string
+}
+
+export interface Light {
+  label: string
+  skyTop: RGB
+  skyMid: RGB
+  skyHorizon: RGB
+  celestialColor: RGB
+  celestialGlow: RGB
+  cloudColor: RGB
+  starAlpha: number
+  lightBoost: number
+  shadowGlow: number
+}
+
+/** 季节 × 光位混合后的实际调色板（插值、渐变都基于它） */
+export interface Palette extends ColorPalette, PaletteScalars {}
+
+export interface ColorPalette {
+  skyTop: RGB
+  skyMid: RGB
+  skyHorizon: RGB
+  celestialColor: RGB
+  celestialGlow: RGB
+  cloudColor: RGB
+  hillColor: RGB
+  wheatShadow: RGB
+  wheatBase: RGB
+  wheatCrest: RGB
+  moteColor: RGB
+  weatherColor: RGB
+}
+
+export interface PaletteScalars {
+  sparsity: number
+  windMul: number
+  ampMul: number
+  stiffness: number
+  lightBoost: number
+  starAlpha: number
+  shadowGlow: number
+  isDay: boolean
+}
+
+export const SEASONS: Record<SeasonKey, Season> = {
   spring: {
     label: '春',
     bgTint: [18, 42, 28],
@@ -76,7 +143,7 @@ export const SEASONS = {
   },
 }
 
-export const LIGHTS = {
+export const LIGHTS: Record<LightKey, Light> = {
   noon: {
     label: '清晨',
     skyTop: [68, 128, 206],
@@ -139,11 +206,18 @@ export const LIGHTS = {
   },
 }
 
-export const SEASON_KEYS = ['spring', 'summer', 'autumn', 'winter']
-export const LIGHT_KEYS = ['noon', 'midday', 'pinkdusk', 'sunset', 'night']
+export const SEASON_KEYS: SeasonKey[] = ['spring', 'summer', 'autumn', 'winter']
+export const LIGHT_KEYS: LightKey[] = ['noon', 'midday', 'pinkdusk', 'sunset', 'night']
+
+export type Vec2 = [number, number]
+
+export interface Constellation {
+  stars: Vec2[]
+  links: [number, number][]
+}
 
 // ASCII 星座（归一化天空坐标），与原版一致
-export const CONSTELLATIONS = [
+export const CONSTELLATIONS: Constellation[] = [
   {
     stars: [[0.14, 0.11], [0.19, 0.14], [0.24, 0.12], [0.28, 0.16], [0.33, 0.14], [0.35, 0.2], [0.29, 0.21]],
     links: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 3]],
@@ -154,11 +228,13 @@ export const CONSTELLATIONS = [
   },
 ]
 
-export const lerp = (a, b, t) => a + (b - a) * t
-export const clamp = (v, min, max) => (v < min ? min : v > max ? max : v)
-export const smoothstep01 = (t) => t * t * (3 - 2 * t)
+export const lerp = (a: number, b: number, t: number): number => a + (b - a) * t
+export const clamp = (v: number, min: number, max: number): number => (v < min ? min : v > max ? max : v)
+export const smoothstep01 = (t: number): number => t * t * (3 - 2 * t)
 
-export function mixColor(c1, c2, t) {
+const cloneRGB = (c: RGB): RGB => [c[0], c[1], c[2]]
+
+export function mixColor(c1: RGB, c2: RGB, t: number): RGB {
   const k = clamp(t, 0, 1)
   return [
     Math.round(lerp(c1[0], c2[0], k)),
@@ -167,26 +243,26 @@ export function mixColor(c1, c2, t) {
   ]
 }
 
-export function cloneSeasonLight(seasonKey, lightKey) {
+export function cloneSeasonLight(seasonKey: SeasonKey, lightKey: LightKey): Palette {
   const s = SEASONS[seasonKey]
   const l = LIGHTS[lightKey]
   const isDay = l.lightBoost > 0
   const skyTintMix = isDay ? 0.0 : 0.24
-  const boostTone = isDay ? [255, 248, 224] : l.skyTop
+  const boostTone: RGB = isDay ? [255, 248, 224] : l.skyTop
   const boostAmt = isDay ? l.lightBoost : 0.18
   return {
     skyTop: mixColor(l.skyTop, s.bgTint, skyTintMix),
     skyMid: mixColor(l.skyMid, s.bgTint, skyTintMix),
     skyHorizon: mixColor(l.skyHorizon, s.bgTint, skyTintMix),
-    celestialColor: l.celestialColor.slice(),
-    celestialGlow: l.celestialGlow.slice(),
-    cloudColor: l.cloudColor.slice(),
+    celestialColor: cloneRGB(l.celestialColor),
+    celestialGlow: cloneRGB(l.celestialGlow),
+    cloudColor: cloneRGB(l.cloudColor),
     hillColor: mixColor(s.hillColor, l.skyHorizon, isDay ? 0.42 : 0.18),
     wheatShadow: mixColor(s.wheatShadow, isDay ? s.wheatBase : l.skyTop, isDay ? 0.48 : 0.28),
     wheatBase: mixColor(s.wheatBase, boostTone, boostAmt),
     wheatCrest: mixColor(s.wheatCrest, [255, 252, 234], isDay ? 0.42 : 0.18),
-    moteColor: s.moteColor.slice(),
-    weatherColor: s.weatherColor.slice(),
+    moteColor: cloneRGB(s.moteColor),
+    weatherColor: cloneRGB(s.weatherColor),
     sparsity: s.sparsity,
     windMul: s.windMul,
     ampMul: s.ampMul,
@@ -201,21 +277,24 @@ export function cloneSeasonLight(seasonKey, lightKey) {
 const COLOR_KEYS = [
   'skyTop', 'skyMid', 'skyHorizon', 'celestialColor', 'celestialGlow', 'cloudColor',
   'hillColor', 'wheatShadow', 'wheatBase', 'wheatCrest', 'moteColor', 'weatherColor',
-]
-const SCALAR_KEYS = ['sparsity', 'windMul', 'ampMul', 'stiffness', 'lightBoost', 'starAlpha', 'shadowGlow']
+] as const satisfies readonly (keyof ColorPalette)[]
 
-export function interpolatePalette(fromP, toP, rawT) {
+const SCALAR_KEYS = [
+  'sparsity', 'windMul', 'ampMul', 'stiffness', 'lightBoost', 'starAlpha', 'shadowGlow',
+] as const
+
+export function interpolatePalette(fromP: Palette, toP: Palette, rawT: number): Palette {
   const t = smoothstep01(clamp(rawT, 0, 1))
-  const out = { isDay: toP.isDay }
+  const out = { isDay: toP.isDay } as Palette
   for (const k of COLOR_KEYS) out[k] = mixColor(fromP[k], toP[k], t)
   for (const k of SCALAR_KEYS) out[k] = lerp(fromP[k], toP[k], t)
   return out
 }
 
 // 天空/麦田的 8 段竖直渐变：位置与原版 createLinearGradient 的色标一致
-export const STOPS = [0.0, 0.13, 0.25, 0.33, 0.39, 0.47, 0.64, 1.0]
+export const STOPS: number[] = [0.0, 0.13, 0.25, 0.33, 0.39, 0.47, 0.64, 1.0]
 
-export function gradientStops(p) {
+export function gradientStops(p: Palette): RGB[] {
   const isDay = p.lightBoost > 0
   const bottomTint = isDay ? p.wheatShadow : mixColor(p.wheatShadow, [8, 6, 4], 0.45)
   const midGround = mixColor(p.hillColor, p.wheatShadow, 0.45)
@@ -233,7 +312,7 @@ export function gradientStops(p) {
 }
 
 // CPU 侧同样的渐变求值，给粒子/星点算"压在什么底色上"
-export function gradientAt(stops, ny) {
+export function gradientAt(stops: RGB[], ny: number): RGB {
   const y = clamp(ny, 0, 1)
   for (let i = 0; i < STOPS.length - 1; i++) {
     if (y <= STOPS[i + 1]) {

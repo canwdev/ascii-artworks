@@ -3,6 +3,7 @@
 // 一帧一次实例化写进同一张 cell RT —— 没有 fillText，也没有逐字阴影。
 
 import * as THREE from 'three'
+import type { UniformMap } from './types'
 
 const CAPACITY = 2400
 
@@ -41,7 +42,16 @@ void main() {
   gl_FragColor = vec4(clamp(c, 0.0, 6.0), vGlyph / 255.0);
 }`
 
-export function makeSprites(U) {
+export interface SpriteLayer {
+  scene: THREE.Scene
+  camera: THREE.OrthographicCamera
+  mesh: THREE.Mesh
+  material: THREE.ShaderMaterial
+  /** 扁平实例数据，每个实例 7 个数：col, row, glyph, r, g, b, glow */
+  upload(list: number[]): number
+}
+
+export function makeSprites(U: UniformMap): SpriteLayer {
   const geo = new THREE.InstancedBufferGeometry()
   geo.setIndex([0, 1, 2, 2, 1, 3])
   geo.setAttribute('aCorner', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 1, 1], 2))

@@ -1,21 +1,22 @@
-<script setup>
+<script setup lang="ts">
 // 面板脚本：拖拽 + 节流 resize 自适应
 import { nextTick, onMounted, ref } from 'vue'
 import { useDraggable, useEventListener, useThrottleFn } from '@vueuse/core'
-import { settings, DEFAULT_SETTINGS } from '../state/config.js'
-import { SEASONS, LIGHTS, SEASON_KEYS, LIGHT_KEYS } from '../state/palette.js'
+import { settings, DEFAULT_SETTINGS } from '../state/config'
+import { SEASONS, LIGHTS, SEASON_KEYS, LIGHT_KEYS } from '../state/palette'
+import type { LightKey, SeasonKey } from '../state/palette'
 
-const props = defineProps({
-  seasonKey: { type: String, required: true }, // 已解析（自动模式下是当月季节）
-  lightKey: { type: String, required: true }, // 已解析（自动模式下是当前时段）
-})
+const props = defineProps<{
+  seasonKey: SeasonKey // 已解析（自动模式下是当月季节）
+  lightKey: LightKey // 已解析（自动模式下是当前时段）
+}>()
 
-const emit = defineEmits(['hide'])
+const emit = defineEmits<{ hide: [] }>()
 
 const REPO_URL = 'https://github.com/canwdev/ascii-artworks'
 
-const panelEl = ref(null)
-const gripEl = ref(null)
+const panelEl = ref<HTMLDivElement | null>(null)
+const gripEl = ref<HTMLDivElement | null>(null)
 
 // 只有顶部握柄可拖：不含面板上内边距，也不含右上角 X
 const { x, y, style } = useDraggable(panelEl, {
@@ -57,6 +58,7 @@ useEventListener(window, 'resize', handleResize)
 onMounted(async () => {
   await nextTick()
   const el = panelEl.value
+  if (!el) return
   const saved = settings.value.panelPos
   if (saved && typeof saved.x === 'number' && typeof saved.y === 'number') {
     x.value = saved.x

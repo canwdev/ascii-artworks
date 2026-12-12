@@ -2,19 +2,42 @@
 // 整场与屏幕分辨率解耦：4K 也只是多几次实例化，不会多出几万次文本绘制。
 
 import * as THREE from 'three'
-import { buildAtlas, CLOUD_CHARS, HILL_TOP_CHARS } from './atlas.js'
-import { makeSky } from './sky.js'
-import { makeField } from './field.js'
-import { makeSprites } from './sprites.js'
-import { makeAsciiPass } from './ascii.js'
-import { createEntities } from './entities.js'
-import { SEASONS, LIGHTS, cloneSeasonLight, interpolatePalette, gradientStops } from '../state/palette.js'
-import { LIGHT_HOURS, clockHour } from '../state/auto.js'
+import { buildAtlas, CLOUD_CHARS, HILL_TOP_CHARS } from './atlas'
+import type { Atlas } from './atlas'
+import { makeSky } from './sky'
+import type { SkyPass } from './sky'
+import { makeField } from './field'
+import type { FieldPass } from './field'
+import { makeSprites } from './sprites'
+import type { SpriteLayer } from './sprites'
+import { makeAsciiPass } from './ascii'
+import type { AsciiPass } from './ascii'
+import { createEntities } from './entities'
+import type { Entities } from './entities'
+import {
+  SEASONS,
+  SEASON_KEYS,
+  LIGHT_KEYS,
+  cloneSeasonLight,
+  interpolatePalette,
+  gradientStops,
+} from '../state/palette'
+import type { LightKey, Palette, RGB, Season, SeasonKey } from '../state/palette'
+import { LIGHT_HOURS, clockHour } from '../state/auto'
+import type { CelestialMode } from '../state/config'
+import type { GlyphIndex, Grid, RenderCtx } from './types'
+
+declare global {
+  interface Window {
+    __anemoi?: AnemoiEngine
+  }
+}
 
 const FONT_STACK = '"JetBrains Mono", "Fira Code", "SF Mono", "Cascadia Code", Consolas, monospace'
 
-function measureCell(fontSize) {
+function measureCell(fontSize: number): { cellW: number; cellH: number } {
   const probe = document.createElement('canvas').getContext('2d')
+  if (!probe) throw new Error('2D canvas context unavailable')
   probe.font = `${fontSize}px ${FONT_STACK}`
   const metrics = probe.measureText('M')
   return {
@@ -23,8 +46,93 @@ function measureCell(fontSize) {
   }
 }
 
+function makeUniforms(atlas: Atlas) {
+  return {
+    uTime: { value: 0 },
+    uGrid: { value: new THREE.Vector2(1, 1) },
+    uCols: { value: 1 },
+    uRows: { value: 1 },
+    uHorizon: { value: 1 },
+    uWindSpeed: { value: 1 },
+    uWaveAmp: { value: 1.1 },
+    uWindMul: { value: 1 },
+    uAmpMul: { value: 1 },
+    uStiff: { value: 1 },
+    uSparsity: { value: 0.06 },
+    uPointer: { value: new THREE.Vector4(-1, -1, 0, 0) },
+    uRipples: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 0, 0)) },
+    uRippleCount: { value: 0 },
+    uStops: { value: Array.from({ length: 8 }, () => new THREE.Vector3()) },
+    uCloudColor: { value: new THREE.Vector3(1, 1, 1) },
+    uHillColor: { value: new THREE.Vector3(0.2, 0.2, 0.2) },
+    uWheatShadow: { value: new THREE.Vector3(0.2, 0.1, 0.05) },
+    uWheatBase: { value: new THREE.Vector3(0.8, 0.5, 0.2) },
+    uWheatCrest: { value: new THREE.Vector3(1, 0.9, 0.5) },
+    uCloudG: { value: [0, 0, 0, 0, 0, 0] },
+    uHillTopA: { value: 0 },
+    uHillTopB: { value: 0 },
+    uHillBody: { value: 0 },
+    uHeads: { value: new Float32Array(6) },
+    uHeadCount: { value: 5 },
+    uStalks: { value: new Float32Array(4) },
+    uStalkCount: { value: 4 },
+    uStrokeBase: { value: atlas.strokeBase },
+  }
+}
+
+type EngineUniforms = ReturnType<typeof makeUniforms>
+
 export class AnemoiEngine {
-  constructor(canvas) {
+  readonly canvas: HTMLCanvasElement
+  readonly renderer: THREE.WebGLRenderer
+  atlas: Atlas
+  entities: Entities
+  U: EngineUniforms
+
+  sky: SkyPass
+  turbine: SpriteLayer
+  field: FieldPass
+  sprites: SpriteLayer
+  ascii: AsciiPass
+  cellRT: THREE.WebGLRenderTarget
+
+  seasonKey: SeasonKey
+  lightKey: LightKey
+  season: Season
+  celestial: CelestialMode
+  lightAuto: boolean
+  windSpeed: number
+  waveAmp: number
+  fontSize: number
+  paused: boolean
+  showTurbine: boolean
+  hour: number
+  time: number
+  dpr: number
+  frame: number
+  grid: Grid
+  glyphIndex: GlyphIndex
+
+  palette: Palette
+  fromPalette: Palette
+  targetPalette: Palette
+  transition: number
+  stops: RGB[]
+
+  cellW: number
+  cellH: number
+  cssW: number
+  cssH: number
+
+  pointer: { x: number; y: number; vx: number; active: boolean }
+  lastTs: number
+  rafId: number
+  backList: number[]
+  frontList: number[]
+  private _atlasKey: string
+  private _cleanup: () => void
+
+  constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -55,41 +163,12 @@ export class AnemoiEngine {
     this.frame = 0
     this.grid = { cols: 1, rows: 1, horizonRow: 1 }
 
-    const glyphIdx = (ch) => this.atlas.glyphOf(ch)
-    this.glyphIndex = {}
-    for (const ch of this.atlas.chars) this.glyphIndex[ch] = glyphIdx(ch)
+    const glyphIdx = (ch: string) => this.atlas.glyphOf(ch)
+    const glyphIndex: GlyphIndex = {}
+    for (const ch of this.atlas.chars) glyphIndex[ch] = glyphIdx(ch)
+    this.glyphIndex = glyphIndex
 
-    this.U = {
-      uTime: { value: 0 },
-      uGrid: { value: new THREE.Vector2(1, 1) },
-      uCols: { value: 1 },
-      uRows: { value: 1 },
-      uHorizon: { value: 1 },
-      uWindSpeed: { value: 1 },
-      uWaveAmp: { value: 1.1 },
-      uWindMul: { value: 1 },
-      uAmpMul: { value: 1 },
-      uStiff: { value: 1 },
-      uSparsity: { value: 0.06 },
-      uPointer: { value: new THREE.Vector4(-1, -1, 0, 0) },
-      uRipples: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 0, 0)) },
-      uRippleCount: { value: 0 },
-      uStops: { value: Array.from({ length: 8 }, () => new THREE.Vector3()) },
-      uCloudColor: { value: new THREE.Vector3(1, 1, 1) },
-      uHillColor: { value: new THREE.Vector3(0.2, 0.2, 0.2) },
-      uWheatShadow: { value: new THREE.Vector3(0.2, 0.1, 0.05) },
-      uWheatBase: { value: new THREE.Vector3(0.8, 0.5, 0.2) },
-      uWheatCrest: { value: new THREE.Vector3(1, 0.9, 0.5) },
-      uCloudG: { value: [0, 0, 0, 0, 0, 0] },
-      uHillTopA: { value: 0 },
-      uHillTopB: { value: 0 },
-      uHillBody: { value: 0 },
-      uHeads: { value: new Float32Array(6) },
-      uHeadCount: { value: 5 },
-      uStalks: { value: new Float32Array(4) },
-      uStalkCount: { value: 4 },
-      uStrokeBase: { value: this.atlas.strokeBase },
-    }
+    this.U = makeUniforms(this.atlas)
 
     this.sky = makeSky(this.U)
     this.turbine = makeSprites(this.U)
@@ -110,12 +189,18 @@ export class AnemoiEngine {
     this.fromPalette = this.palette
     this.targetPalette = this.palette
     this.transition = 1
+    this.stops = gradientStops(this.palette)
 
     this.pointer = { x: -1, y: -1, vx: 0, active: false }
     this.lastTs = 0
     this.rafId = 0
     this.backList = []
     this.frontList = []
+    this.cellW = 1
+    this.cellH = 1
+    this.cssW = 1
+    this.cssH = 1
+    this._cleanup = () => {}
 
     this.applyGlyphs()
     this.applyPaletteUniforms()
@@ -165,7 +250,7 @@ export class AnemoiEngine {
 
   /* ---------------- 调色板 ---------------- */
 
-  ensureAtlas(tileW, tileH) {
+  ensureAtlas(tileW: number, tileH: number) {
     const key = `${tileW}x${tileH}@${this.dpr}#${this.fontSize}`
     if (key === this._atlasKey) return
     this._atlasKey = key
@@ -176,16 +261,16 @@ export class AnemoiEngine {
     this.applyGlyphs()
   }
 
-  setSeason(key) {
-    if (!SEASONS[key] || key === this.seasonKey) return
+  setSeason(key: string) {
+    if (!isSeasonKey(key) || key === this.seasonKey) return
     this.seasonKey = key
     this.season = SEASONS[key]
     this.startTransition()
     this.applyGlyphs()
   }
 
-  setLight(key) {
-    if (!LIGHTS[key] || key === this.lightKey) return
+  setLight(key: string) {
+    if (!isLightKey(key) || key === this.lightKey) return
     this.lightKey = key
     this.startTransition()
   }
@@ -233,39 +318,39 @@ export class AnemoiEngine {
 
   /* ---------------- 交互 ---------------- */
 
-  setWindSpeed(v) {
+  setWindSpeed(v: number) {
     this.windSpeed = v
   }
 
-  setWaveAmp(v) {
+  setWaveAmp(v: number) {
     this.waveAmp = v
   }
 
-  setDensity(fontSize) {
+  setDensity(fontSize: number) {
     if (fontSize === this.fontSize) return
     this.fontSize = fontSize
     this.resize()
   }
 
-  setPaused(paused) {
+  setPaused(paused: boolean) {
     this.paused = paused
     if (!paused) this.lastTs = 0
   }
 
-  setShowTurbine(on) {
+  setShowTurbine(on: boolean) {
     this.showTurbine = !!on
   }
 
-  setCelestial(mode) {
+  setCelestial(mode: CelestialMode) {
     this.celestial = mode || 'auto'
   }
 
-  setLightAuto(on) {
+  setLightAuto(on: boolean) {
     this.lightAuto = !!on
     this.hour = on ? clockHour() : (LIGHT_HOURS[this.lightKey] ?? this.hour)
   }
 
-  pointerMove(nx, ny) {
+  pointerMove(nx: number, ny: number) {
     if (this.pointer.x >= 0) {
       this.pointer.vx = nx - this.pointer.x
       const speed = Math.hypot(this.pointer.vx, ny - this.pointer.y)
@@ -282,7 +367,7 @@ export class AnemoiEngine {
     this.pointer.active = false
   }
 
-  pointerDown(nx, ny) {
+  pointerDown(nx: number, ny: number) {
     this.pointer.x = nx
     this.pointer.y = ny
     this.pointer.active = true
@@ -291,16 +376,22 @@ export class AnemoiEngine {
   }
 
   bindEvents() {
-    const onMove = (e) => this.pointerMove(e.clientX / window.innerWidth, e.clientY / window.innerHeight)
-    const onDown = (e) => this.pointerDown(e.clientX / window.innerWidth, e.clientY / window.innerHeight)
+    const onMove = (e: PointerEvent) =>
+      this.pointerMove(e.clientX / window.innerWidth, e.clientY / window.innerHeight)
+    const onDown = (e: PointerEvent) =>
+      this.pointerDown(e.clientX / window.innerWidth, e.clientY / window.innerHeight)
+    const onLeave = () => this.pointerLeave()
+    const onResize = () => this.resize()
     this.canvas.addEventListener('pointermove', onMove)
     this.canvas.addEventListener('pointerdown', onDown)
-    this.canvas.addEventListener('pointerleave', () => this.pointerLeave())
-    window.addEventListener('resize', () => this.resize())
+    this.canvas.addEventListener('pointerleave', onLeave)
+    window.addEventListener('resize', onResize)
     // 页面可见性由宿主（App.vue，useDocumentVisibility / useWindowFocus）统一控制起停
     this._cleanup = () => {
       this.canvas.removeEventListener('pointermove', onMove)
       this.canvas.removeEventListener('pointerdown', onDown)
+      this.canvas.removeEventListener('pointerleave', onLeave)
+      window.removeEventListener('resize', onResize)
     }
   }
 
@@ -309,7 +400,7 @@ export class AnemoiEngine {
   start() {
     if (this.rafId) return
     this.lastTs = 0
-    const loop = (ts) => {
+    const loop = (ts: number) => {
       this.rafId = requestAnimationFrame(loop)
       if (!this.lastTs) this.lastTs = ts
       const dt = Math.min((ts - this.lastTs) / 1000, 0.05)
@@ -330,7 +421,7 @@ export class AnemoiEngine {
     this.renderer.dispose()
   }
 
-  tick(dt) {
+  tick(dt: number) {
     if (!this.paused) {
       this.time += dt
       // 手动光影用该光位的代表时刻，自动模式跟真实时间走
@@ -377,7 +468,7 @@ export class AnemoiEngine {
   }
 
   render() {
-    const ctx = {
+    const ctx: RenderCtx = {
       grid: this.grid,
       palette: this.palette,
       season: this.season,
@@ -416,4 +507,12 @@ export class AnemoiEngine {
     r.setRenderTarget(null)
     r.render(this.ascii.scene, this.ascii.camera)
   }
+}
+
+function isSeasonKey(key: string): key is SeasonKey {
+  return (SEASON_KEYS as string[]).includes(key)
+}
+
+function isLightKey(key: string): key is LightKey {
+  return (LIGHT_KEYS as string[]).includes(key)
 }

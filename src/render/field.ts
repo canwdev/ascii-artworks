@@ -3,7 +3,8 @@
 // 每格只跑一个片元，整层与屏分辨率无关。
 
 import * as THREE from 'three'
-import { HASH, WIND, SKYGRAD } from './glsl.js'
+import { HASH, WIND, SKYGRAD } from './glsl'
+import type { Grid, UniformMap } from './types'
 
 const FIELD_VS = /* glsl */ `
 in vec2 aCorner;
@@ -102,7 +103,16 @@ void main() {
   gl_FragColor = vec4(rgb, idx / 255.0);
 }`
 
-function buildGeometry(grid) {
+export interface FieldPass {
+  scene: THREE.Scene
+  camera: THREE.OrthographicCamera
+  mesh: THREE.Mesh
+  material: THREE.ShaderMaterial
+  rebuild(grid: Grid): void
+  count(): number
+}
+
+function buildGeometry(grid: Grid): THREE.InstancedBufferGeometry {
   const { cols, rows, horizonRow } = grid
   const startRow = Math.max(0, horizonRow - 3)
   const rowCount = Math.max(0, rows - startRow)
@@ -127,7 +137,7 @@ function buildGeometry(grid) {
   return geo
 }
 
-export function makeField(U, grid) {
+export function makeField(U: UniformMap, grid: Grid): FieldPass {
   const material = new THREE.ShaderMaterial({
     uniforms: U,
     vertexShader: FIELD_VS,
@@ -147,11 +157,11 @@ export function makeField(U, grid) {
     camera,
     mesh,
     material,
-    rebuild(grid) {
+    rebuild(next) {
       const old = mesh.geometry
-      mesh.geometry = buildGeometry(grid)
+      mesh.geometry = buildGeometry(next)
       old.dispose()
     },
-    count: () => mesh.geometry.instanceCount,
+    count: () => (mesh.geometry as THREE.InstancedBufferGeometry).instanceCount,
   }
 }

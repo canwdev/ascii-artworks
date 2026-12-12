@@ -12,14 +12,16 @@
 - 面板内置恢复默认设置
 - 竖版极简面板，可拖动；收起后贴右边变成半透明图标，设置与位置自动保存
 - 页面不可见或窗口失焦时自动暂停
+- TypeScript 严格模式（Vue SFC 用 `lang="ts"`，渲染层为 `.ts` 模块）
 - 产物是单个 HTML（Vue 与 three 全部内联），`file://` 双击即开，离线可用
 
 ## 开发
 
 ```bash
 bun install
-bun run dev      # http://localhost:5173
-bun run build    # dist/index.html（单文件）
+bun run dev        # http://localhost:5173
+bun run typecheck  # vue-tsc 类型检查
+bun run build      # 类型检查 + dist/index.html（单文件）
 ```
 
 ## 发布

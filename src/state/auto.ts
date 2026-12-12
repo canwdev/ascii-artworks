@@ -1,7 +1,9 @@
 // 「自动」模式：按当前日期与时刻挑季节 / 光影。
 // 由 App 里的 useNow(30s) 驱动，跨过整点会自己切过去（带 1.5s 渐变）。
 
-export function autoSeasonKey(date = new Date()) {
+import type { LightKey, SeasonKey } from './palette'
+
+export function autoSeasonKey(date: Date = new Date()): SeasonKey {
   const m = date.getMonth() + 1
   if (m >= 3 && m <= 5) return 'spring'
   if (m >= 6 && m <= 8) return 'summer'
@@ -9,7 +11,7 @@ export function autoSeasonKey(date = new Date()) {
   return 'winter'
 }
 
-export function autoLightKey(date = new Date()) {
+export function autoLightKey(date: Date = new Date()): LightKey {
   const h = date.getHours()
   if (h >= 5 && h < 9) return 'noon' // 清晨
   if (h >= 9 && h < 16) return 'midday' // 午后
@@ -19,7 +21,7 @@ export function autoLightKey(date = new Date()) {
 }
 
 // 手动选光影时，天体用它代表的时刻来定位（自动模式直接用真实时间）
-export const LIGHT_HOURS = {
+export const LIGHT_HOURS: Record<LightKey, number> = {
   noon: 7,
   midday: 12.5,
   pinkdusk: 17.2,
@@ -27,13 +29,13 @@ export const LIGHT_HOURS = {
   night: 22.8,
 }
 
-const DAY_LIGHTS = new Set(['noon', 'midday', 'pinkdusk', 'sunset'])
+const DAY_LIGHTS = new Set<LightKey>(['noon', 'midday', 'pinkdusk', 'sunset'])
 
-export function isDayLight(lightKey) {
+export function isDayLight(lightKey: LightKey): boolean {
   return DAY_LIGHTS.has(lightKey)
 }
 
 // 真实时间的「小时 + 分钟」，用于太阳 / 月亮在天空弧线上的位置
-export function clockHour(date = new Date()) {
+export function clockHour(date: Date = new Date()): number {
   return date.getHours() + date.getMinutes() / 60
 }

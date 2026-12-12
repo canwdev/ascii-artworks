@@ -4,7 +4,7 @@
 
 ## 项目
 
-单文件 ASCII 壁纸：Vite + Vue 3 + three.js，`bun run build` 产出 `dist/index.html`（全部内联）。
+单文件 ASCII 壁纸：Vite + Vue 3 + three.js + TypeScript，`bun run build`（先 `vue-tsc` 类型检查再打包）产出 `dist/index.html`（全部内联）。
 
 ## 命令
 
@@ -12,16 +12,18 @@
 |---|---|
 | `bun install` | 安装依赖 |
 | `bun run dev` | 开发服务器（5173） |
-| `bun run build` | 产出单文件 `dist/index.html` |
+| `bun run typecheck` | `vue-tsc --noEmit` 类型检查 |
+| `bun run build` | 类型检查后产出单文件 `dist/index.html` |
 
 ## 结构
 
-- `src/render/engine.js`：格子布局、uniform、帧循环、指针与涟漪
-- `src/render/sky.js` / `field.js` / `sprites.js`：三趟场景，都渲染到 `cols × rows` 的 cell RT（一格一像素）
-- `src/render/ascii.js`：全屏合成，从字形图集取像素
-- `src/render/atlas.js`：字符 + 8 角度 × 4 档粗细笔画，按字号与 DPR 一次光栅化
-- `src/render/entities.js`：星、星座、鸟、天气、萤火、风机的 CPU 侧逻辑
-- `src/state/`：调色板、自动季节/光影、`useStorage` 设置
+- `src/render/engine.ts`：格子布局、uniform、帧循环、指针与涟漪
+- `src/render/sky.ts` / `field.ts` / `sprites.ts`：三趟场景，都渲染到 `cols × rows` 的 cell RT（一格一像素）
+- `src/render/ascii.ts`：全屏合成，从字形图集取像素
+- `src/render/atlas.ts`：字符 + 8 角度 × 4 档粗细笔画，按字号与 DPR 一次光栅化
+- `src/render/entities.ts`：星、星座、鸟、天气、萤火、风机的 CPU 侧逻辑
+- `src/render/types.ts`：渲染层共享类型（格子布局、uniform 表、收集函数上下文）
+- `src/state/`：调色板（含 `RGB` / `Season` / `Palette` 等类型）、自动季节/光影、`useStorage` 设置
 - `src/components/`：控制面板与贴边图标
 
 ## 硬约束
@@ -31,8 +33,9 @@
 3. **单文件、无 CDN**：不引入运行时网络依赖，产物要能在 `file://` 下直接打开。
 4. **设置只走 `settings`**：`anemoi.config.v2` 一个对象，由 `useStorage` 托管；不要另开 localStorage key。
 5. **可见性由 `App.vue` 控制**：`useDocumentVisibility` + `useWindowFocus` → `engine.start()/stop()`；引擎内不要再加 `visibilitychange`。
-6. **不要提交 `dist/`、`node_modules/`、截图**（已在 `.gitignore`）。
-7. 文案用简体中文，UI 保持极简；新增控件优先复用面板与图标的现有样式。
+6. **类型保持干净**：`strict` 全开，`bun run build` 先跑 `vue-tsc`；不要用 `any` / `@ts-ignore` 压错误。
+7. **不要提交 `dist/`、`node_modules/`、截图**（已在 `.gitignore`）。
+8. 文案用简体中文，UI 保持极简；新增控件优先复用面板与图标的现有样式。
 
 ## 提交与发布
 
