@@ -80,6 +80,19 @@ body,
   background: rgba(255, 255, 255, 0.1);
 }
 
+/* 左上角的 GitHub 图标 */
+.corner.left {
+  left: -6px;
+  right: auto;
+  text-decoration: none;
+  z-index: 1;
+}
+
+.corner.left svg {
+  width: 12px;
+  height: 12px;
+}
+
 .corner svg {
   width: 11px;
   height: 11px;
@@ -87,6 +100,8 @@ body,
 
 .grip {
   flex: 1;
+  /* 两侧留白，避免握柄盖住左右两个角按钮（否则会吞掉点击） */
+  margin: 0 20px;
   display: flex;
   align-items: center;
   justify-content: center;

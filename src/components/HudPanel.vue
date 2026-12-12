@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 面板脚本：拖拽 + 节流 resize 自适应
-import { nextTick, onMounted, ref } from 'vue'
-import { useDraggable, useEventListener, useThrottleFn } from '@vueuse/core'
+import { computed, nextTick, onMounted, ref } from 'vue'
+import { useDraggable, useEventListener, useFullscreen, useThrottleFn } from '@vueuse/core'
 import { settings, DEFAULT_SETTINGS } from '../state/config'
 import { SEASONS, LIGHTS, SEASON_KEYS, LIGHT_KEYS } from '../state/palette'
 import type { LightKey, SeasonKey } from '../state/palette'
@@ -17,6 +17,15 @@ const REPO_URL = 'https://github.com/canwdev/ascii-artworks'
 
 const panelEl = ref<HTMLDivElement | null>(null)
 const gripEl = ref<HTMLDivElement | null>(null)
+
+// 全屏切换（vueuse）：请求 document.documentElement 进入全屏
+const { isFullscreen, isSupported: fullscreenSupported, toggle: toggleFullscreen } = useFullscreen()
+
+// 天体只有开 / 关两种状态：关 = 'off'，开 = 'auto'（白天太阳、夜里月亮）
+const celestialOn = computed(() => settings.value.celestial !== 'off')
+function toggleCelestial() {
+  settings.value.celestial = celestialOn.value ? 'off' : 'auto'
+}
 
 // 只有顶部握柄可拖：不含面板上内边距，也不含右上角 X
 const { x, y, style } = useDraggable(panelEl, {
@@ -75,6 +84,20 @@ onMounted(async () => {
 <template>
   <div ref="panelEl" class="panel" :style="style">
     <div class="head">
+      <a
+        class="corner left"
+        :href="REPO_URL"
+        target="_blank"
+        rel="noopener noreferrer"
+        title="GitHub 仓库"
+        aria-label="GitHub 仓库"
+      >
+        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path
+            d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"
+          />
+        </svg>
+      </a>
       <div ref="gripEl" class="grip" title="拖动面板"><i></i><i></i><i></i></div>
       <button
         class="corner"
@@ -109,18 +132,6 @@ onMounted(async () => {
       </span>
     </label>
 
-    <label class="field">
-      <span>天体</span>
-      <span class="pick">
-        <select v-model="settings.celestial" aria-label="天体">
-          <option value="auto">自动</option>
-          <option value="sun">太阳</option>
-          <option value="moon">月亮</option>
-          <option value="off">关闭</option>
-        </select>
-      </span>
-    </label>
-
     <div class="sep"></div>
 
     <label class="slider">
@@ -147,6 +158,17 @@ onMounted(async () => {
     >
       <span>风车</span>
       <span class="switch" :class="{ on: settings.showTurbine }" aria-hidden="true"><i></i></span>
+    </button>
+
+    <button
+      class="row-toggle"
+      type="button"
+      role="switch"
+      :aria-checked="celestialOn"
+      @click="toggleCelestial"
+    >
+      <span>天体</span>
+      <span class="switch" :class="{ on: celestialOn }" aria-hidden="true"><i></i></span>
     </button>
 
     <div class="sep"></div>
@@ -181,20 +203,22 @@ onMounted(async () => {
         </svg>
       </button>
 
-      <a
+      <button
+        v-if="fullscreenSupported"
         class="icon-btn"
-        :href="REPO_URL"
-        target="_blank"
-        rel="noopener noreferrer"
-        title="GitHub 仓库"
-        aria-label="GitHub 仓库"
+        :class="{ on: isFullscreen }"
+        type="button"
+        :title="isFullscreen ? '退出全屏' : '全屏'"
+        :aria-label="isFullscreen ? '退出全屏' : '全屏'"
+        @click="toggleFullscreen"
       >
-        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-          <path
-            d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"
-          />
+        <svg v-if="isFullscreen" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M6.4 2.2v4.2H2.2M9.6 13.8V9.6h4.2M9.6 2.2v4.2h4.2M6.4 13.8V9.6H2.2" />
         </svg>
-      </a>
+        <svg v-else viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2.2 6V2.2H6M13.8 10v3.8H10M10 2.2h3.8V6M6 13.8H2.2V10" />
+        </svg>
+      </button>
     </div>
   </div>
 </template>

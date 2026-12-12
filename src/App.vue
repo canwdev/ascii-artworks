@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useDocumentVisibility, useIntervalFn, useNow, useWindowFocus } from '@vueuse/core'
+import { useDocumentVisibility, useIntervalFn, useNow } from '@vueuse/core'
 import { AnemoiEngine } from './render/engine'
 import { settings } from './state/config'
 import { autoLightKey, autoSeasonKey } from './state/auto'
@@ -13,10 +13,10 @@ let engine: AnemoiEngine | null = null
 // 自动模式每 30 秒重算一次：跨过整点会自动换光影，跨月自动换季（带 1.5s 渐变）
 // （vueuse v15 的 useNow 不再收 interval，改由 scheduler 控制刷新节奏）
 const now = useNow({ scheduler: (cb) => useIntervalFn(cb, 30_000, { immediate: true }) })
-// 页面不可见（切到后台标签页）或窗口失焦时自动暂停，回到前台自动继续
+// 只在页面真正不可见（切到后台标签页 / 最小化）时自动暂停，回到前台自动继续。
+// 不复用 useWindowFocus：仅仅失焦（例如点到别的窗口）不该停帧。
 const visibility = useDocumentVisibility()
-const focused = useWindowFocus()
-const foreground = computed(() => visibility.value === 'visible' && focused.value)
+const foreground = computed(() => visibility.value === 'visible')
 
 const seasonKey = computed(() => (settings.value.season === 'auto' ? autoSeasonKey(now.value) : settings.value.season))
 const lightKey = computed(() => (settings.value.light === 'auto' ? autoLightKey(now.value) : settings.value.light))

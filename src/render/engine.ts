@@ -386,7 +386,7 @@ export class AnemoiEngine {
     this.canvas.addEventListener('pointerdown', onDown)
     this.canvas.addEventListener('pointerleave', onLeave)
     window.addEventListener('resize', onResize)
-    // 页面可见性由宿主（App.vue，useDocumentVisibility / useWindowFocus）统一控制起停
+    // 页面可见性由宿主（App.vue，useDocumentVisibility）统一控制起停
     this._cleanup = () => {
       this.canvas.removeEventListener('pointermove', onMove)
       this.canvas.removeEventListener('pointerdown', onDown)
