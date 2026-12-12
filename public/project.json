@@ -1,12 +1,15 @@
 {
   "title": "anemoi · 一片会呼吸的 ASCII 麦田",
-  "description": "四季 × 光影，风从字符之间穿过。光影按真实时间连续渐变，自动换季。",
+  "description": "四季 × 光影，风从字符之间穿过。光影按真实时间连续渐变，自动换季。灵感来自 Key 社视觉小说 anemoi。",
   "file": "index.html",
   "type": "web",
   "version": 0,
   "contentrating": "Everyone",
   "preview": "preview.gif",
-  "tags": ["Nature", "Abstract"],
+  "tags": [
+    "Nature",
+    "Abstract"
+  ],
   "general": {
     "properties": {
       "schemecolor": {
@@ -21,11 +24,26 @@
         "type": "combo",
         "value": "0",
         "options": [
-          { "label": "自动", "value": "0" },
-          { "label": "春", "value": "1" },
-          { "label": "夏", "value": "2" },
-          { "label": "秋", "value": "3" },
-          { "label": "冬", "value": "4" }
+          {
+            "label": "自动",
+            "value": "0"
+          },
+          {
+            "label": "春",
+            "value": "1"
+          },
+          {
+            "label": "夏",
+            "value": "2"
+          },
+          {
+            "label": "秋",
+            "value": "3"
+          },
+          {
+            "label": "冬",
+            "value": "4"
+          }
         ]
       },
       "light": {
@@ -34,13 +52,34 @@
         "type": "combo",
         "value": "0",
         "options": [
-          { "label": "自动", "value": "0" },
-          { "label": "清晨", "value": "1" },
-          { "label": "午后", "value": "2" },
-          { "label": "晚霞", "value": "3" },
-          { "label": "落日", "value": "4" },
-          { "label": "星夜", "value": "5" },
-          { "label": "手动", "value": "6" }
+          {
+            "label": "自动",
+            "value": "0"
+          },
+          {
+            "label": "清晨",
+            "value": "1"
+          },
+          {
+            "label": "午后",
+            "value": "2"
+          },
+          {
+            "label": "晚霞",
+            "value": "3"
+          },
+          {
+            "label": "落日",
+            "value": "4"
+          },
+          {
+            "label": "星夜",
+            "value": "5"
+          },
+          {
+            "label": "手动",
+            "value": "6"
+          }
         ]
       },
       "hour": {
@@ -106,11 +145,26 @@
         "type": "combo",
         "value": "1",
         "options": [
-          { "label": "不限", "value": "0" },
-          { "label": "60", "value": "1" },
-          { "label": "45", "value": "2" },
-          { "label": "30", "value": "3" },
-          { "label": "24", "value": "4" }
+          {
+            "label": "不限",
+            "value": "0"
+          },
+          {
+            "label": "60",
+            "value": "1"
+          },
+          {
+            "label": "45",
+            "value": "2"
+          },
+          {
+            "label": "30",
+            "value": "3"
+          },
+          {
+            "label": "24",
+            "value": "4"
+          }
         ]
       },
       "renderScale": {
@@ -119,10 +173,22 @@
         "type": "combo",
         "value": "3",
         "options": [
-          { "label": "1.0", "value": "0" },
-          { "label": "1.25", "value": "1" },
-          { "label": "1.5", "value": "2" },
-          { "label": "2.0", "value": "3" }
+          {
+            "label": "1.0",
+            "value": "0"
+          },
+          {
+            "label": "1.25",
+            "value": "1"
+          },
+          {
+            "label": "1.5",
+            "value": "2"
+          },
+          {
+            "label": "2.0",
+            "value": "3"
+          }
         ]
       },
       "showPanel": {

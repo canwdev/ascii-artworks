@@ -118,17 +118,19 @@ type EngineUniforms = ReturnType<typeof makeUniforms>
 
 export class AnemoiEngine {
   readonly canvas: HTMLCanvasElement
-  readonly renderer: THREE.WebGLRenderer
-  atlas: Atlas
-  entities: Entities
-  U: EngineUniforms
+  // 以下 GPU 侧资源由 initGpu() 建：WebGL 上下文丢失后会整套重建，所以不能是 readonly
+  renderer!: THREE.WebGLRenderer
+  atlas!: Atlas
+  U!: EngineUniforms
 
-  sky: SkyPass
-  turbine: SpriteLayer
-  field: FieldPass
-  sprites: SpriteLayer
-  ascii: AsciiPass
-  cellRT: THREE.WebGLRenderTarget
+  sky!: SkyPass
+  turbine!: SpriteLayer
+  field!: FieldPass
+  sprites!: SpriteLayer
+  ascii!: AsciiPass
+  cellRT!: THREE.WebGLRenderTarget
+
+  entities: Entities
 
   seasonKey: SeasonKey
   lightMode: LightSetting
@@ -145,7 +147,7 @@ export class AnemoiEngine {
   dpr: number
   frame: number
   grid: Grid
-  glyphIndex: GlyphIndex
+  glyphIndex!: GlyphIndex
   /** 绘制缓冲的 DPR 上限（壁纸里 4K + 高缩放时调低最省 GPU） */
   maxDpr: number
   /** 帧率上限：0 = 跟随刷新率 */
@@ -175,7 +177,7 @@ export class AnemoiEngine {
   private _probeStart: number
   private _probeFrames: number
   private _lastRender: number
-  private _atlasKey: string
+  private _atlasKey!: string
   private _cleanup: () => void
   // 低频随机事件：流星 / 鸟群 / 阵风
   private _evRng: Rng
@@ -193,20 +195,12 @@ export class AnemoiEngine {
   private _pushedExposure: number
   // 面板配色的去重 key：调色板每帧都会重算，色值没变就不碰 DOM
   private _themeKey: string
+  // 上下文丢失期间不跑帧；恢复后按丢失前是否在跑来决定是否重启
+  private _gpuLost: boolean
+  private _wantRun: boolean
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
-    this.renderer = new THREE.WebGLRenderer({
-      canvas,
-      antialias: false,
-      alpha: false,
-      powerPreference: 'high-performance',
-      preserveDrawingBuffer: false,
-    })
-    this.renderer.autoClear = false
-
-    this.atlas = buildAtlas({ tileW: 9, tileH: 16, fontPx: 14 })
-    this._atlasKey = ''
     this.entities = createEntities()
 
     this.seasonKey = 'autumn'
@@ -230,29 +224,9 @@ export class AnemoiEngine {
     this._probeStart = 0
     this._probeFrames = 0
     this._lastRender = 0
+    this._gpuLost = false
+    this._wantRun = false
     this.grid = { cols: 1, rows: 1, horizonRow: 1 }
-
-    const glyphIdx = (ch: string) => this.atlas.glyphOf(ch)
-    const glyphIndex: GlyphIndex = {}
-    for (const ch of this.atlas.chars) glyphIndex[ch] = glyphIdx(ch)
-    this.glyphIndex = glyphIndex
-
-    this.U = makeUniforms(this.atlas)
-
-    this.sky = makeSky(this.U)
-    this.turbine = makeSprites(this.U)
-    this.field = makeField(this.U, this.grid)
-    this.sprites = makeSprites(this.U)
-    this.ascii = makeAsciiPass(this.U, this.atlas)
-
-    this.cellRT = new THREE.WebGLRenderTarget(1, 1, {
-      type: THREE.HalfFloatType,
-      minFilter: THREE.NearestFilter,
-      magFilter: THREE.NearestFilter,
-      depthBuffer: false,
-      stencilBuffer: false,
-    })
-    this.ascii.setSource(this.cellRT.texture)
 
     this.palette = cloneSeasonLight(this.seasonKey, lightAt(this.hour))
     this.stops = gradientStops(this.palette)
@@ -283,11 +257,79 @@ export class AnemoiEngine {
     this._gust = 0
     this._sparsityJitter = 1
 
+    this.initGpu()
+    this.setSeed(resolveSeed())
+    this.bindEvents()
+  }
+
+  /* ---------------- GPU 资源 ---------------- */
+
+  /**
+   * 建一整套 GPU 侧资源：renderer、字形图集、uniform 表、四趟场景、cell RT。
+   * 上下文丢失（驱动 TDR、睡眠唤醒、驱动更新）后上下文里的纹理 / 程序全没了，
+   * 只靠 three 自己的 restore 不会重新上传，所以这里整套重建。
+   */
+  private initGpu() {
+    // 旧上下文已经失效，dispose 只是把 three 那边的引用和监听清掉
+    if (this.cellRT) this.cellRT.dispose()
+    if (this.atlas) this.atlas.texture.dispose()
+    if (this.renderer) this.renderer.dispose()
+
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: this.canvas,
+      antialias: false,
+      alpha: false,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: false,
+    })
+    this.renderer.autoClear = false
+
+    // 图集先按当前字号搭一份；resize() 会按实际格子尺寸再校准一次
+    this._atlasKey = ''
+    this.atlas = buildAtlas({ tileW: 9, tileH: 16, fontPx: Math.round(this.fontSize * this.dpr) })
+    const glyphIndex: GlyphIndex = {}
+    for (const ch of this.atlas.chars) glyphIndex[ch] = this.atlas.glyphOf(ch)
+    this.glyphIndex = glyphIndex
+
+    this.U = makeUniforms(this.atlas)
+    this.sky = makeSky(this.U)
+    this.turbine = makeSprites(this.U)
+    this.field = makeField(this.U, this.grid)
+    this.sprites = makeSprites(this.U)
+    this.ascii = makeAsciiPass(this.U, this.atlas)
+
+    this.cellRT = new THREE.WebGLRenderTarget(1, 1, {
+      type: THREE.HalfFloatType,
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      depthBuffer: false,
+      stencilBuffer: false,
+    })
+    this.ascii.setSource(this.cellRT.texture)
+
     this.applyGlyphs()
     this.applyPaletteUniforms()
     this.resize()
-    this.setSeed(resolveSeed())
-    this.bindEvents()
+  }
+
+  /** 上下文丢失：停帧，等浏览器把上下文还回来（必须由我们 preventDefault，否则不会恢复） */
+  private handleContextLost(e: Event) {
+    e.preventDefault()
+    this._gpuLost = true
+    if (this.rafId) cancelAnimationFrame(this.rafId)
+    this.rafId = 0
+  }
+
+  /** 上下文恢复：整套重建，并把这一屏的种子重新写回去，画面接得上而不是换一屏 */
+  private handleContextRestored() {
+    if (!this._gpuLost) return
+    this._gpuLost = false
+    this._refresh = 60
+    this._probeStart = 0
+    this._probeFrames = 0
+    this.initGpu()
+    this.setSeed(this.seed || resolveSeed())
+    if (this._wantRun) this.start()
   }
 
   /* ---------------- 种子 ---------------- */
@@ -693,15 +735,21 @@ export class AnemoiEngine {
       this.pointerDown(e.clientX / window.innerWidth, e.clientY / window.innerHeight)
     const onLeave = () => this.pointerLeave()
     const onResize = () => this.resize()
+    const onContextLost = (e: Event) => this.handleContextLost(e)
+    const onContextRestored = () => this.handleContextRestored()
     this.canvas.addEventListener('pointermove', onMove)
     this.canvas.addEventListener('pointerdown', onDown)
     this.canvas.addEventListener('pointerleave', onLeave)
+    this.canvas.addEventListener('webglcontextlost', onContextLost)
+    this.canvas.addEventListener('webglcontextrestored', onContextRestored)
     window.addEventListener('resize', onResize)
     // 页面可见性由宿主（App.vue，useDocumentVisibility）统一控制起停
     this._cleanup = () => {
       this.canvas.removeEventListener('pointermove', onMove)
       this.canvas.removeEventListener('pointerdown', onDown)
       this.canvas.removeEventListener('pointerleave', onLeave)
+      this.canvas.removeEventListener('webglcontextlost', onContextLost)
+      this.canvas.removeEventListener('webglcontextrestored', onContextRestored)
       window.removeEventListener('resize', onResize)
     }
   }
@@ -709,11 +757,16 @@ export class AnemoiEngine {
   /* ---------------- 帧循环 ---------------- */
 
   start() {
-    if (this.rafId) return
+    this._wantRun = true
+    // 上下文丢失期间不能跑：renderer 已经不可用
+    if (this.rafId || this._gpuLost) return
     this.lastTs = 0
     this._lastRender = 0
     const loop = (ts: number) => {
       this.rafId = requestAnimationFrame(loop)
+
+      // 上下文丢了就不要再调用 render：tick 里所有 uniform 写入都是无意义的
+      if (this._gpuLost) return
 
       // 刷新率探针：只数 rAF 回调，不受帧率上限影响；探到之后才把上限算成整数分之一
       if (this._probeFrames < 20) {
@@ -746,6 +799,7 @@ export class AnemoiEngine {
   }
 
   stop() {
+    this._wantRun = false
     if (this.rafId) cancelAnimationFrame(this.rafId)
     this.rafId = 0
     this._lastRender = 0
