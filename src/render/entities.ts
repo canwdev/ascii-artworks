@@ -3,14 +3,38 @@
 // 现在只把「哪一格、画哪个字形、什么颜色」摊平成实例数据，一次上传。
 
 import { CONSTELLATIONS, mixColor, gradientAt, clamp } from '../state/palette'
-import type { RGB } from '../state/palette'
+import type { LightKey, RGB } from '../state/palette'
 import { isDayLight } from '../state/auto'
+import type { CelestialMode } from '../state/config'
 import type { EntityUpdateCtx, Grid, RenderCtx } from './types'
 
 const STROKE_BIN = Math.PI / 8
 const SYNODIC_DAYS = 29.530588853
 const NEW_MOON_MS = Date.UTC(2000, 0, 6, 18, 24)
 const DAY_MS = 86_400_000
+
+/** 太阳 / 月亮在天空弧线上的位置（归一化），绘制与打光共用同一份 */
+export interface CelestialArc {
+  isSun: boolean
+  x: number
+  y: number
+  t: number // 弧线参数 0..1
+  height: number // 0..1，离地平线的高度
+}
+
+export function celestialArc(
+  celestial: CelestialMode,
+  lightKey: LightKey,
+  hour: number,
+): CelestialArc | null {
+  if (!celestial || celestial === 'off') return null
+  const isSun = celestial === 'sun' || (celestial === 'auto' && isDayLight(lightKey))
+  // 白天 6:00 起、夜里 18:00 起各自走一条从左到右的弧线
+  const rawT = isSun ? (hour - 6) / 12 : ((((hour - 18) % 24) + 24) % 24) / 12
+  const t = clamp(rawT, 0, 1)
+  const height = Math.sin(Math.PI * t)
+  return { isSun, x: 0.1 + 0.8 * t, y: 0.07 + (1 - height) * 0.24, t, height }
+}
 
 interface Star {
   x: number
@@ -236,15 +260,12 @@ export function createEntities(): Entities {
   // 太阳 / 月亮：画在风机之前（叶片压在它上面），按当前时刻落在天空弧线上
   function collectCelestial(ctx: RenderCtx, out: number[]) {
     const { celestial, lightKey, hour, grid, cellW, cellH, w, h, palette, stops, atlasIndex } = ctx
-    if (!celestial || celestial === 'off') return
+    const arc = celestialArc(celestial, lightKey, hour)
+    if (!arc) return
 
-    const isSun = celestial === 'sun' || (celestial === 'auto' && isDayLight(lightKey))
-    // 白天 6:00 起、夜里 18:00 起各自走一条从左到右的弧线
-    const rawT = isSun ? (hour - 6) / 12 : ((((hour - 18) % 24) + 24) % 24) / 12
-    const t = clamp(rawT, 0, 1)
-
-    const cx = (0.1 + 0.8 * t) * grid.cols
-    const cy = (0.07 + (1 - Math.sin(Math.PI * t)) * 0.24) * grid.rows
+    const isSun = arc.isSun
+    const cx = arc.x * grid.cols
+    const cy = arc.y * grid.rows
     const radiusPx = Math.max(16, Math.min(w, h) * 0.042)
     const rx = Math.max(1.2, radiusPx / cellW)
     const ry = Math.max(1, radiusPx / cellH)

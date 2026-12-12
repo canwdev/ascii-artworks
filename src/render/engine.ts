@@ -12,7 +12,7 @@ import { makeSprites } from './sprites'
 import type { SpriteLayer } from './sprites'
 import { makeAsciiPass } from './ascii'
 import type { AsciiPass } from './ascii'
-import { createEntities } from './entities'
+import { createEntities, celestialArc } from './entities'
 import type { Entities } from './entities'
 import {
   SEASONS,
@@ -21,6 +21,7 @@ import {
   cloneSeasonLight,
   interpolatePalette,
   gradientStops,
+  mixColor,
 } from '../state/palette'
 import type { LightKey, Palette, RGB, Season, SeasonKey } from '../state/palette'
 import { LIGHT_HOURS, clockHour } from '../state/auto'
@@ -66,6 +67,10 @@ function makeUniforms(atlas: Atlas) {
     uHorizonGlow: { value: new THREE.Vector3(1, 1, 1) },
     uGlowStrength: { value: 0 },
     uGlowY: { value: 0.4 },
+    // 天体：xy 归一化位置，z 柔光强度；再带一个光色与一个整体曝光
+    uCelestial: { value: new THREE.Vector3(0.5, 0.2, 0) },
+    uCelestialTint: { value: new THREE.Vector3(1, 0.94, 0.8) },
+    uExposure: { value: 1 },
     uCloudColor: { value: new THREE.Vector3(1, 1, 1) },
     uHillColor: { value: new THREE.Vector3(0.2, 0.2, 0.2) },
     uWheatShadow: { value: new THREE.Vector3(0.2, 0.1, 0.05) },
@@ -129,6 +134,9 @@ export class AnemoiEngine {
   cssH: number
 
   pointer: { x: number; y: number; vx: number; active: boolean }
+  exposure: number
+  glowAmt: number
+  private _appliedExposure: number
   lastTs: number
   rafId: number
   backList: number[]
@@ -196,6 +204,9 @@ export class AnemoiEngine {
     this.stops = gradientStops(this.palette)
 
     this.pointer = { x: -1, y: -1, vx: 0, active: false }
+    this.exposure = 1
+    this.glowAmt = 0
+    this._appliedExposure = 1
     this.lastTs = 0
     this.rafId = 0
     this.backList = []
@@ -303,7 +314,22 @@ export class AnemoiEngine {
   }
 
   applyPaletteUniforms() {
-    const p = this.palette
+    const raw = this.palette
+    // 天体高度带动的曝光：只调制「受光量」，不改色相
+    const lift = this.exposure
+    this._appliedExposure = lift
+    const p: Palette =
+      Math.abs(lift - 1) < 0.0005
+        ? raw
+        : {
+            ...raw,
+            lightBoost: raw.lightBoost * lift,
+            fieldLift: raw.fieldLift * lift,
+            wheatLight:
+              lift >= 1
+                ? mixColor(raw.wheatLight, [255, 255, 255], (lift - 1) * 1.4)
+                : mixColor(raw.wheatLight, [26, 22, 18], (1 - lift) * 0.8),
+          }
     const stops = gradientStops(p)
     this.stops = stops
     stops.forEach((c, i) => this.U.uStops.value[i].set(c[0] / 255, c[1] / 255, c[2] / 255))
@@ -311,6 +337,12 @@ export class AnemoiEngine {
     this.U.uHorizonGlow.value.set(p.horizonGlow[0] / 255, p.horizonGlow[1] / 255, p.horizonGlow[2] / 255)
     this.U.uGlowStrength.value = p.glowStrength
     this.U.uHillColor.value.set(p.hillColor[0] / 255, p.hillColor[1] / 255, p.hillColor[2] / 255)
+    this.U.uCelestialTint.value.set(
+      p.celestialGlow[0] / 255,
+      p.celestialGlow[1] / 255,
+      p.celestialGlow[2] / 255,
+    )
+    this.U.uExposure.value = lift
     this.U.uWheatShadow.value.set(p.wheatShadow[0] / 255, p.wheatShadow[1] / 255, p.wheatShadow[2] / 255)
     this.U.uWheatBase.value.set(p.wheatBase[0] / 255, p.wheatBase[1] / 255, p.wheatBase[2] / 255)
     this.U.uWheatCrest.value.set(p.wheatCrest[0] / 255, p.wheatCrest[1] / 255, p.wheatCrest[2] / 255)
@@ -322,6 +354,25 @@ export class AnemoiEngine {
 
     const scan = p.lightBoost > 0.45 ? 0.97 : p.lightBoost > 0 ? 0.95 : 0.86
     this.ascii.uniforms.uScan.value = scan
+  }
+
+  /* ---------------- 天体打光 ---------------- */
+
+  // 天体越高越亮（日出 / 日落压暗、中天最亮），并且在天体周围铺一圈柔光。
+  // 两种情况都做一阶平滑，切光影 / 开关天体时不会跳。
+  updateCelestialLight(dt: number) {
+    const arc = celestialArc(this.celestial, this.lightKey, this.hour)
+    const day = this.palette.isDay
+    const peak = day ? 1.06 : 1.03
+    const base = day ? 0.9 : 0.98
+    const targetExposure = arc ? base + (peak - base) * arc.height : 1
+    const targetGlow = arc ? (arc.isSun ? 1 : 0.8) : 0
+    const k = 1 - Math.exp(-Math.max(dt, 0) * 1.8)
+    this.exposure += (targetExposure - this.exposure) * k
+    this.glowAmt += (targetGlow - this.glowAmt) * k
+    this.U.uCelestial.value.set(arc ? arc.x : 0.5, arc ? arc.y : 0.2, this.glowAmt)
+    if (Math.abs(this.exposure - this._appliedExposure) > 0.001) this.applyPaletteUniforms()
+    else this.U.uExposure.value = this.exposure
   }
 
   /* ---------------- 交互 ---------------- */
@@ -455,6 +506,7 @@ export class AnemoiEngine {
     this.U.uTime.value = this.time
     this.U.uWindSpeed.value = this.windSpeed
     this.U.uWaveAmp.value = this.waveAmp
+    this.updateCelestialLight(dt)
 
     const ptr = this.U.uPointer.value
     if (this.pointer.active && this.pointer.x >= 0) {

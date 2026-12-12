@@ -41,6 +41,23 @@ uniform vec4 uPointer;      // xy: 归一化位置, z: 横向速度, w: 是否�
 uniform vec4 uRipples[8];   // xy: 中心, z: 半径, w: life * strength * 1.45
 uniform int uRippleCount;
 
+// 点击涟漪的环：0..1，供形变与提亮共用（提亮不能只靠 wave，否则暗季的底色上只管字形不管明度）
+float rippleRing(vec2 nv) {
+  float ringSum = 0.0;
+  for (int i = 0; i < 8; i++) {
+    if (i >= uRippleCount) break;
+    vec4 rp = uRipples[i];
+    vec2 d = nv - rp.xy;
+    d.y *= 0.72;
+    float dist = length(d);
+    float band = abs(dist - rp.z);
+    if (band < 0.09) {
+      ringSum += cos((band / 0.09) * 1.5707963) * rp.w;
+    }
+  }
+  return ringSum;
+}
+
 // 原版 sampleWindField 的 GPU 版：梯度噪声 + 双正弦 + 指针推挤 + 点击涟漪
 float windWave(vec2 nv, float t) {
   float ws = uWindSpeed * uWindMul;
@@ -61,18 +78,7 @@ float windWave(vec2 nv, float t) {
     }
   }
 
-  for (int i = 0; i < 8; i++) {
-    if (i >= uRippleCount) break;
-    vec4 rp = uRipples[i];
-    vec2 d = nv - rp.xy;
-    d.y *= 0.72;
-    float dist = length(d);
-    float band = abs(dist - rp.z);
-    if (band < 0.09) {
-      float ring = cos((band / 0.09) * 1.5707963);
-      wave += ring * rp.w;
-    }
-  }
+  wave += rippleRing(nv);
   return wave;
 }`
 
@@ -81,6 +87,8 @@ uniform vec3 uStops[8];
 uniform vec3 uHorizonGlow;
 uniform float uGlowStrength;
 uniform float uGlowY;
+uniform vec3 uCelestial;     // xy: 天体归一化位置, z: 柔光强度
+uniform vec3 uCelestialTint;  // 天体光色（暖阳 / 冷月）
 // 八个色标（0, .13, .26, .34, .395, .415, .63, 1）竖直插值：前五段是天空，后三段是麦田
 vec3 skyBase(float ny) {
   float y = clamp(ny, 0.0, 1.0);
@@ -100,4 +108,12 @@ vec3 skyGrad(float ny) {
   float mask = 1.0 - smoothstep(uGlowY - 0.02, uGlowY + 0.05, ny);
   base += uHorizonGlow * uGlowStrength * exp(-d * d) * mask;
   return base;
+}
+// 天体周围的一圈柔光：亮的是天体那一侧的田和天（强度为 0 时完全跳过）
+vec3 celestialGlowAt(vec3 col, vec2 nv) {
+  if (uCelestial.z <= 0.001) return col;
+  vec2 d = nv - uCelestial.xy;
+  d.x *= 1.35;                                  // 按屏幕比例压一下横向，光斑才不成椭圆
+  float glow = exp(-dot(d, d) / 0.018) * uCelestial.z;
+  return col + uCelestialTint * glow * 0.24;
 }`

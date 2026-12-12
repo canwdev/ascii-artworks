@@ -12,7 +12,7 @@ in vec2 aCell;                 // x: 列, y: 行（0 在顶部）
 
 uniform float uCols, uRows, uHorizon;
 
-varying float vBend, vCrest, vDepth, vHsh, vEdge, vRow, vNy;
+varying float vBend, vCrest, vDepth, vHsh, vEdge, vRow, vNy, vRipple, vNx;
 
 ${HASH}
 ${WIND}
@@ -44,6 +44,9 @@ void main() {
   vEdge = edgeRow;
   vRow = row;
   vNy = ny;
+  vNx = nx;
+  // 涟漪环的影响：既参与形变，也在片元里单独提亮一遍
+  vRipple = clamp(rippleRing(vec2(nx, ny)), 0.0, 1.0);
 
   // 一格一个像素的四边形，直接落在 cell RT 上
   gl_Position = vec4(
@@ -60,7 +63,7 @@ uniform float uHeads[6];
 uniform float uStalks[4];
 uniform vec3 uWheatShadow, uWheatBase, uWheatCrest, uWheatLight;
 
-varying float vBend, vCrest, vDepth, vHsh, vEdge, vRow, vNy;
+varying float vBend, vCrest, vDepth, vHsh, vEdge, vRow, vNy, vRipple, vNx;
 
 ${SKYGRAD}
 
@@ -106,12 +109,19 @@ void main() {
   float shimmer = clamp(vCrest * (0.4 + depth * 0.5) + (isHead ? 0.06 : 0.0), 0.0, 1.0);
   ink = mix(ink, uWheatLight, shimmer * (isHead ? 0.55 : 0.34));
 
+  // 点击涟漪扫过的地方要亮起来：秋日的暗金底色上，原来的波纹只改字形、不抬明度，看着发闷
+  float rippleLight = smoothstep(0.15, 0.95, vRipple) * 0.55;
+  ink = mix(ink, uWheatLight, rippleLight * (isHead ? 0.5 : 0.38));
+  ink = mix(ink, vec3(1.0, 0.97, 0.88), rippleLight * vCrest * 0.12);
+
   // 每格微小的明暗抖动，避免整片田变成一块平涂
   ink *= 0.93 + h * 0.14;
 
   // 空气透视：远处让位给天空底色，近处墨色更实
   float alpha = mix(0.96, 0.62, lit);
-  vec3 rgb = mix(skyGrad(vNy), ink, alpha);
+  // 涟漪经过时让墨色稍稍更实，避免近处被抖动的明暗吃掉光
+  alpha = mix(alpha, 0.96, rippleLight * 0.5);
+  vec3 rgb = mix(celestialGlowAt(skyGrad(vNy), vec2(vNx, vNy)), ink, alpha);
 
   gl_FragColor = vec4(rgb, idx / 255.0);
 }`

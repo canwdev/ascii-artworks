@@ -17,7 +17,7 @@
 
 ## 结构
 
-- `src/render/engine.ts`：格子布局、uniform、帧循环、指针与涟漪
+- `src/render/engine.ts`：格子布局、uniform、帧循环、指针与涟漪、天体打光（曝光 / 柔光）
 - `src/render/sky.ts` / `field.ts` / `sprites.ts`：三趟场景，都渲染到 `cols × rows` 的 cell RT（一格一像素）
 - `src/render/ascii.ts`：全屏合成，从字形图集取像素
 - `src/render/atlas.ts`：字符 + 8 角度 × 4 档粗细笔画，按字号与 DPR 一次光栅化

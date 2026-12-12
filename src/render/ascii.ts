@@ -11,7 +11,7 @@ const ASCII_FS = /* glsl */ `
 uniform sampler2D tCells, tAtlas;
 uniform vec2 uCellPx, uGrid, uRes;
 uniform float uAtlasPitch, uAtlasPad, uTileW, uTileH;
-uniform float uDpr, uScan;
+uniform float uDpr, uScan, uExposure;
 
 varying vec2 vUv;
 
@@ -36,12 +36,17 @@ void main() {
   // 底色永远是那张竖直渐变（相当于原版每帧铺满的 fillRect），
   // 字符只是压在它上面的笔画——这样远处稀疏的麦秆才会透出底色。
   float row = uGrid.y - 1.0 - float(cellI.y);
-  vec3 bg = skyGrad((row + 0.5) / uGrid.y);
+  float nx = (float(cellI.x) + 0.5) / uGrid.x;
+  float ny = (row + 0.5) / uGrid.y;
+  vec3 bg = celestialGlowAt(skyGrad(ny), vec2(nx, ny));
   vec3 col = mix(bg, clamp(texel.rgb, 0.0, 4.0), coverage);
 
   // 与原版一致的暗角
   vec2 v = (gl_FragCoord.xy / uRes - 0.5) * vec2(1.15, 0.85);
   col *= 1.0 - 0.14 * pow(clamp(dot(v, v) * 2.4, 0.0, 1.0), 1.6);
+
+  // 天体高度带动的整体曝光：日出 / 日落压暗，正午与月上中天最亮
+  col *= uExposure;
 
   // CRT 扫描线：每 3 个 CSS 像素压一条（原版是 360 次 fillRect）
   float line = mod(floor(gl_FragCoord.y / uDpr), 3.0);

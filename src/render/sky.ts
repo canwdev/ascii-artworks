@@ -23,7 +23,7 @@ void main() {
   float nx = (col + 0.5) / uCols;
   float ny = (row + 0.5) / uRows;
 
-  vec3 base = skyGrad(ny);
+  vec3 base = celestialGlowAt(skyGrad(ny), vec2(nx, ny));
   vec3 rgb = base;
   float gid = 0.0;                        // 0 = 空格
 
