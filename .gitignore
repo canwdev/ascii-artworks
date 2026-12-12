@@ -1,0 +1,11 @@
+node_modules/
+dist/
+*.log
+
+# 本地截图与临时产物
+shot-*.png
+compare-*.png
+crop-*.png
+atlas.png
+
+.DS_Store

@@ -1,0 +1,332 @@
+// 场景实体（星点、星座、飞鸟、雨雪落叶、萤火、风机）。
+// 原版这里每帧要跑几百次 fillText 并开着 shadowBlur；
+// 现在只把「哪一格、画哪个字形、什么颜色」摊平成实例数据，一次上传。
+
+import { CONSTELLATIONS, mixColor, gradientAt, clamp } from '../state/palette.js'
+
+const STROKE_BIN = Math.PI / 8
+
+export function strokeBinForAngle(angleDown) {
+  // angleDown: 屏幕坐标（y 向下）里的叶片角度；图集按 y 向上建立
+  const norm = ((angleDown % Math.PI) + Math.PI) % Math.PI
+  return Math.round((Math.PI - norm) / STROKE_BIN) % 8
+}
+
+export function strokeGlyphForAngle(angleDown, strokeBase, weight = 2) {
+  return strokeBase + weight * 8 + strokeBinForAngle(angleDown)
+}
+
+export function createEntities() {
+  const stars = []
+  const motes = []
+  const weather = []
+  const birds = [
+    { x: -0.08, y: 0.14, speed: 0.045, phase: 0.0 },
+    { x: -0.14, y: 0.17, speed: 0.043, phase: 1.4 },
+    { x: -0.11, y: 0.12, speed: 0.047, phase: 2.5 },
+  ]
+  const disturbed = []
+  const ripples = []
+  let turbineAngle = 0
+
+  function init(grid) {
+    stars.length = 0
+    const starCount = Math.max(30, Math.floor(grid.cols * 0.5))
+    for (let i = 0; i < starCount; i++) {
+      const r = Math.random()
+      stars.push({
+        x: Math.random(),
+        y: Math.random() * 0.34,
+        phase: Math.random() * Math.PI * 2,
+        speed: 0.9 + Math.random() * 2.2,
+        ch: r > 0.72 ? '+' : r > 0.35 ? '*' : '.',
+      })
+    }
+
+    motes.length = 0
+    const moteCount = Math.max(24, Math.floor((grid.cols * grid.rows) / 160))
+    for (let i = 0; i < moteCount; i++) {
+      motes.push({
+        x: Math.random(),
+        y: 0.28 + Math.random() * 0.68,
+        vx: 0.015 + Math.random() * 0.03,
+        vy: (Math.random() - 0.5) * 0.014,
+        phase: Math.random() * Math.PI * 2,
+        ch: Math.random() > 0.6 ? '*' : '.',
+      })
+    }
+
+    weather.length = 0
+    const weatherCount = Math.max(40, Math.floor((grid.cols * grid.rows) / 95))
+    for (let i = 0; i < weatherCount; i++) {
+      weather.push({
+        x: Math.random(),
+        y: Math.random(),
+        speed: 0.65 + Math.random() * 0.85,
+        phase: Math.random() * Math.PI * 2,
+        ch: Math.random() > 0.5 ? '*' : '.',
+      })
+    }
+
+    disturbed.length = 0
+    ripples.length = 0
+  }
+
+  function addRipple(nx, ny, strength) {
+    ripples.push({ x: nx, y: ny, radius: 0.01, speed: 0.38, strength: strength || 1, life: 1 })
+    if (ripples.length > 8) ripples.shift()
+  }
+
+  function spawnDisturbed(nx, ny, count, windSpeed) {
+    if (ny < 0.34) return
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2
+      const spd = 0.03 + Math.random() * 0.09
+      disturbed.push({
+        x: nx + (Math.random() - 0.5) * 0.03,
+        y: ny + (Math.random() - 0.5) * 0.03,
+        vx: Math.cos(angle) * spd + windSpeed * 0.04,
+        vy: -0.04 - Math.random() * 0.07,
+        life: 1,
+        ch: Math.random() > 0.45 ? '*' : '.',
+      })
+    }
+    if (disturbed.length > 90) disturbed.splice(0, disturbed.length - 90)
+  }
+
+  function update(dt, ctx) {
+    turbineAngle += dt * ctx.windSpeed * ctx.palette.windMul * 2.1
+
+    for (let i = ripples.length - 1; i >= 0; i--) {
+      const rp = ripples[i]
+      rp.radius += rp.speed * dt
+      rp.life -= dt * 0.42
+      if (rp.life <= 0) ripples.splice(i, 1)
+    }
+
+    const windDrift = ctx.windSpeed * ctx.palette.windMul * 0.035
+    for (let i = disturbed.length - 1; i >= 0; i--) {
+      const m = disturbed[i]
+      m.vx += (windDrift - m.vx) * dt * 1.2
+      m.vy += 0.065 * dt
+      m.x += m.vx * dt
+      m.y += m.vy * dt
+      m.life -= dt * 0.42
+      if (m.life <= 0 || m.y > 1.02) disturbed.splice(i, 1)
+    }
+
+    for (const m of motes) {
+      m.x += m.vx * ctx.windSpeed * dt
+      m.y += (m.vy + Math.sin(ctx.time * 1.5 + m.phase) * 0.012) * dt
+      if (m.x > 1.03) m.x = -0.03
+      if (m.y < 0.24) m.y = 0.96
+      if (m.y > 0.98) m.y = 0.26
+    }
+
+    const type = ctx.season.weatherType
+    for (const wp of weather) {
+      if (type === 'rain') {
+        wp.x += 0.12 * ctx.windSpeed * dt
+        wp.y += 0.65 * wp.speed * dt
+      } else if (type === 'snow') {
+        wp.x += (0.14 * ctx.windSpeed + Math.sin(ctx.time * 2.2 + wp.phase) * 0.04) * dt
+        wp.y += 0.16 * wp.speed * dt
+      } else if (type === 'leaves') {
+        wp.x += (0.09 * ctx.windSpeed + Math.cos(ctx.time * 1.8 + wp.phase) * 0.03) * dt
+        wp.y += 0.11 * wp.speed * dt
+      } else {
+        wp.x += 0.02 * ctx.windSpeed * dt
+        wp.y += Math.sin(ctx.time * 1.4 + wp.phase) * 0.02 * dt
+      }
+      if (wp.x > 1.04) wp.x = -0.04
+      if (wp.y > 1.04) {
+        wp.y = -0.04
+        wp.x = Math.random()
+      }
+    }
+
+    for (const b of birds) {
+      b.x += b.speed * dt
+      b.y += Math.sin(ctx.time * 1.3 + b.phase) * 0.008 * dt
+      if (b.x > 1.15) {
+        b.x = -0.15 - Math.random() * 0.3
+        b.y = 0.08 + Math.random() * 0.18
+      }
+    }
+  }
+
+  function push(out, col, row, glyph, color, glow) {
+    out.push(col, row, glyph, color[0] / 255, color[1] / 255, color[2] / 255, glow)
+  }
+
+  // 风机画在麦田之前（麦子会挡住塔基），所以单独一趟
+  function collectTurbine(ctx, out) {
+    const { grid, cellW, cellH, w, h, palette, atlasIndex } = ctx
+    const { cols, rows, horizonRow } = grid
+    const isNight = palette.starAlpha > 0.45
+    const towerMain = isNight ? [215, 228, 245] : [255, 255, 255]
+    const towerShade = isNight ? [168, 186, 212] : [232, 238, 244]
+
+    const hubCol = Math.floor(cols * 0.8)
+    const baseRow = Math.min(rows - 4, horizonRow + Math.max(4, Math.floor(rows * 0.08)))
+    const towerHeight = Math.max(8, Math.floor(rows * 0.26))
+    const hubRow = Math.max(4, baseRow - towerHeight)
+    const bladeLenPx = Math.max(cellH * 5.5, Math.min(w, h) * 0.145)
+
+    const gMain = atlasIndex['|']
+    const gSlash = atlasIndex['/']
+    const gBack = atlasIndex['\\']
+    const gHub = atlasIndex['@']
+    const gTip = atlasIndex['+']
+
+    for (let r = hubRow + 1; r <= baseRow; r++) {
+      const frac = (r - hubRow) / Math.max(1, baseRow - hubRow)
+      if (frac > 0.84) {
+        push(out, hubCol - 1, r, gSlash, towerShade, 0)
+        push(out, hubCol, r, gMain, towerMain, 0)
+        push(out, hubCol + 1, r, gBack, towerShade, 0)
+      } else if (frac > 0.45) {
+        push(out, hubCol - 1, r, gMain, towerMain, 0)
+        push(out, hubCol, r, gMain, towerMain, 0)
+      } else {
+        push(out, hubCol, r, gMain, towerMain, 0)
+      }
+    }
+
+    const hubX = hubCol * cellW + cellW * 0.45
+    const hubY = hubRow * cellH + cellH * 0.45
+    const stepPx = Math.max(cellW, cellH * 0.65) * 0.72
+    const steps = Math.max(6, Math.floor(bladeLenPx / stepPx))
+
+    for (let b = 0; b < 3; b++) {
+      const ang = turbineAngle + (b * Math.PI * 2) / 3
+      const cosA = Math.cos(ang)
+      const sinA = Math.sin(ang)
+      const bin = strokeBinForAngle(ang)
+      const gBlade = ctx.strokeBase + 2 * 8 + bin
+      const gHalo = ctx.strokeBase + 3 * 8 + bin
+      for (let i = 1; i <= steps; i++) {
+        const dist = (i / steps) * bladeLenPx
+        const px = hubX + cosA * dist
+        const py = hubY + sinA * dist
+        const col = Math.round(px / cellW)
+        const row = Math.round(py / cellH)
+        const color = i <= 2 ? towerMain : towerShade
+        // 原版用 shadowBlur 给叶片加柔光；这里先铺一层粗笔画当光晕，
+        // 再盖一层细的，效果等价但只有一次实例化
+        const ny = (row + 0.5) / grid.rows
+        push(out, col, row, gHalo, mixColor(gradientAt(ctx.stops, ny), color, 0.28), 0)
+        push(out, col, row, i === steps ? gTip : gBlade, color, 1)
+      }
+    }
+
+    push(out, hubCol, hubRow, gHub, towerMain, 1)
+  }
+
+  // 星、星座、鸟、天气、萤火：麦田之后画，永远在最上层
+  function collectFront(ctx, out) {
+    const { grid, palette, stops, atlasIndex, time } = ctx
+    const { cols, rows, horizonRow } = grid
+
+    const bgAt = (row) => gradientAt(stops, (row + 0.5) / rows)
+
+    if (palette.starAlpha > 0.02) {
+      for (const s of stars) {
+        const col = Math.floor(s.x * cols)
+        const row = Math.floor(s.y * rows)
+        if (row >= horizonRow - 2 || row < 0) continue
+        const twinkle = 0.45 + 0.55 * Math.sin(time * s.speed + s.phase)
+        push(out, col, row, atlasIndex[s.ch], mixColor(bgAt(row), palette.celestialColor, palette.starAlpha * twinkle), 0)
+      }
+
+      if (palette.starAlpha > 0.45) {
+        for (let k = 0; k < CONSTELLATIONS.length; k++) {
+          const con = CONSTELLATIONS[k]
+          for (const [ia, ib] of con.links) {
+            const a = con.stars[ia]
+            const b = con.stars[ib]
+            const steps = 6
+            for (let s = 1; s < steps; s++) {
+              const lx = a[0] + (b[0] - a[0]) * (s / steps)
+              const ly = a[1] + (b[1] - a[1]) * (s / steps)
+              const col = Math.floor(lx * cols)
+              const row = Math.floor(ly * rows)
+              push(out, col, row, atlasIndex['·'], mixColor(bgAt(row), palette.celestialGlow, palette.starAlpha * 0.32), 1)
+            }
+          }
+          for (let s = 0; s < con.stars.length; s++) {
+            const st = con.stars[s]
+            const pulse = 0.65 + 0.35 * Math.sin(time * 2 + s + k)
+            const row = Math.floor(st[1] * rows)
+            push(
+              out,
+              Math.floor(st[0] * cols),
+              row,
+              atlasIndex['*'],
+              mixColor(bgAt(row), palette.celestialColor, palette.starAlpha * pulse),
+              1,
+            )
+          }
+        }
+      }
+    }
+
+    for (const b of birds) {
+      if (b.x < 0 || b.x > 1) continue
+      const flap = Math.sin(time * 7.5 + b.phase) > 0 ? 'v' : 'w'
+      const row = Math.floor(b.y * rows)
+      push(out, Math.floor(b.x * cols), row, atlasIndex[flap], mixColor(bgAt(row), palette.cloudColor, 0.75), 0)
+    }
+
+    const type = ctx.season.weatherType
+    if (type !== 'firefly') {
+      for (let i = 0; i < weather.length; i++) {
+        const wp = weather[i]
+        let ch = '.'
+        let alpha = 0.75
+        if (type === 'rain') {
+          ch = '/'
+          alpha = 0.45
+        } else if (type === 'leaves') {
+          ch = i % 2 === 0 ? '~' : 'c'
+          alpha = 0.82
+        } else if (type === 'snow') {
+          ch = wp.ch
+          alpha = 0.85
+        }
+        const col = Math.floor(wp.x * cols)
+        const row = Math.floor(wp.y * rows)
+        if (row < 0 || row >= rows) continue
+        push(out, col, row, atlasIndex[ch], mixColor(bgAt(row), palette.weatherColor, alpha), 0)
+      }
+    }
+
+    for (const m of motes) {
+      const pulse = 0.45 + 0.55 * Math.sin(time * 2.6 + m.phase)
+      const col = Math.floor(m.x * cols)
+      const row = Math.floor(m.y * rows)
+      if (row < 0 || row >= rows) continue
+      push(out, col, row, atlasIndex[m.ch], mixColor(bgAt(row), palette.moteColor, pulse * 0.9), 1)
+    }
+
+    for (const dm of disturbed) {
+      const col = Math.floor(dm.x * cols)
+      const row = Math.floor(dm.y * rows)
+      if (row < 0 || row >= rows) continue
+      push(out, col, row, atlasIndex[dm.ch], mixColor(bgAt(row), palette.moteColor, clamp(dm.life, 0, 1) * 0.95), 1)
+    }
+  }
+
+  return {
+    init,
+    update,
+    addRipple,
+    spawnDisturbed,
+    collectTurbine,
+    collectFront,
+    ripples,
+    get turbineAngle() {
+      return turbineAngle
+    },
+  }
+}

@@ -1,0 +1,65 @@
+// 天空层：一格一个片元，渐变 + 云 + 远山全部在着色器里算完，
+// 同时把该格该画哪个字形写进 alpha 通道。
+
+import * as THREE from 'three'
+import { QUAD_VS, HASH, SKYGRAD } from './glsl.js'
+
+const SKY_FS = /* glsl */ `
+uniform vec2 uGrid;
+uniform float uCols, uRows, uHorizon, uTime, uWindSpeed;
+uniform vec3 uCloudColor, uHillColor;
+uniform float uCloudG[6];
+uniform float uHillTopA, uHillTopB, uHillBody;
+varying vec2 vUv;
+
+${HASH}
+${SKYGRAD}
+
+void main() {
+  vec2 fc = floor(gl_FragCoord.xy);
+  float col = fc.x;
+  float row = uRows - 1.0 - fc.y;         // 0 在顶部，与原版行列一致
+  float nx = (col + 0.5) / uCols;
+  float ny = (row + 0.5) / uRows;
+
+  vec3 base = skyGrad(ny);
+  vec3 rgb = base;
+  float gid = 0.0;                        // 0 = 空格
+
+  if (row < uHorizon && ny > 0.05 && ny < 0.31) {
+    float drift = nx - uTime * 0.012 * uWindSpeed;
+    float cn = sin(drift * 14.0 + ny * 9.0) + cos(drift * 23.0 - ny * 15.0) * 0.6;
+    if (cn > 1.05) {
+      float d = clamp((cn - 1.05) / 0.55, 0.0, 1.0);
+      gid = uCloudG[int(floor(d * 5.0))];
+      rgb = mix(base, uCloudColor, 0.28 + d * 0.42);
+    }
+  }
+
+  if (row <= uHorizon) {
+    float hillH = floor(sin(nx * 7.2 + 0.6) * 1.6 + cos(nx * 15.0 - 1.2) * 0.9 + 1.8 + 0.5);
+    float topRow = uHorizon - max(0.0, hillH);
+    if (row >= topRow) {
+      gid = (row == topRow) ? (mod(col, 2.0) < 0.5 ? uHillTopA : uHillTopB) : uHillBody;
+      rgb = mix(base, uHillColor, 0.72);
+    }
+  }
+
+  gl_FragColor = vec4(rgb, gid / 255.0);
+}`
+
+export function makeSky(U) {
+  const material = new THREE.ShaderMaterial({
+    uniforms: U,
+    vertexShader: QUAD_VS,
+    fragmentShader: SKY_FS,
+    depthTest: false,
+    depthWrite: false,
+  })
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material)
+  mesh.frustumCulled = false
+  const scene = new THREE.Scene()
+  scene.add(mesh)
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+  return { scene, camera, mesh, material }
+}

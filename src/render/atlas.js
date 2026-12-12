@@ -1,0 +1,116 @@
+// 字符图集：按「当前字号 × devicePixelRatio」一比一光栅化，一次建好，
+// 运行时全部在片元着色器里查表 —— 文字的抗锯齿、笔画粗细与浏览器 fillText 等价，
+// 但每帧不再有 9.4k 次 fillText 和 8k 次 shadowBlur。
+//
+// 图集分两段：
+//   1. 原版用到的所有字（四季 heads / stalks 的并集 + 云、山、风机、粒子）
+//   2. living-ascii 的笔画族：8 个角度 × 4 档粗细，麦浪与叶片都按 bend 取一件
+
+import * as THREE from 'three'
+import { SEASONS } from '../state/palette.js'
+
+export const RAMP = ' .:-+=o*#@'
+export const CLOUD_CHARS = ['.', '-', '~', '=', '~', '-']
+export const HILL_TOP_CHARS = ['_', '.']
+export const BINS = 8
+export const WEIGHTS = 4
+
+const STROKE_WEIGHT = [1, 1.55, 2.1, 2.7]
+const PAD = 4
+const FONT_STACK =
+  '"JetBrains Mono", "Fira Code", "SF Mono", "Cascadia Code", Consolas, monospace'
+
+function collectChars() {
+  const list = []
+  const seen = new Set()
+  const add = (ch) => {
+    if (!ch || seen.has(ch)) return
+    seen.add(ch)
+    list.push(ch)
+  }
+  for (const ch of RAMP) add(ch)
+  for (const ch of CLOUD_CHARS) add(ch)
+  for (const ch of HILL_TOP_CHARS) add(ch)
+  for (const ch of ['^', '(', ')', '/', '\\', '|', 'l', '!', ';', 'i', ':', 'v', 'w', 'c', '·', '+', '@']) add(ch)
+  for (const key of Object.keys(SEASONS)) {
+    for (const ch of SEASONS[key].heads) add(ch)
+    for (const ch of SEASONS[key].stalks) add(ch)
+  }
+  return list
+}
+
+const CHARS = collectChars()
+const CHAR_INDEX = new Map(CHARS.map((ch, i) => [ch, i]))
+
+function drawStroke(ctx, cx, cy, bin, weight, tileW) {
+  const theta = (bin / BINS) * Math.PI
+  const dx = Math.cos(theta)
+  const dy = -Math.sin(theta) // canvas y 向下
+  const len = tileW * 0.42
+  ctx.strokeStyle = '#fff'
+  ctx.lineWidth = STROKE_WEIGHT[weight]
+  ctx.lineCap = 'round'
+  ctx.beginPath()
+  ctx.moveTo(cx - dx * len, cy - dy * len)
+  ctx.lineTo(cx + dx * len, cy + dy * len)
+  ctx.stroke()
+}
+
+export function buildAtlas({ tileW = 9, tileH = 16, fontPx = 14 } = {}) {
+  const strokeBase = CHARS.length
+  const count = strokeBase + BINS * WEIGHTS
+  const pitch = tileW + PAD * 2
+  const atlasW = count * pitch
+  const atlasH = tileH + PAD * 2
+
+  const canvas = document.createElement('canvas')
+  canvas.width = atlasW
+  canvas.height = atlasH
+  const ctx = canvas.getContext('2d')
+  ctx.clearRect(0, 0, atlasW, atlasH)
+  ctx.fillStyle = '#fff'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'top'
+  ctx.font = `${Math.round(fontPx)}px ${FONT_STACK}`
+
+  const topInset = Math.max(0, Math.round(tileH * 0.06))
+  CHARS.forEach((ch, i) => {
+    const ox = i * pitch + PAD
+    ctx.fillText(ch, ox + tileW / 2, PAD + topInset)
+  })
+
+  for (let w = 0; w < WEIGHTS; w++) {
+    for (let b = 0; b < BINS; b++) {
+      const idx = strokeBase + w * BINS + b
+      const ox = idx * pitch + PAD
+      drawStroke(ctx, ox + tileW / 2, PAD + tileH / 2, b, w, tileW)
+    }
+  }
+
+  const texture = new THREE.CanvasTexture(canvas)
+  // 1:1 精确取像素，不需要任何过滤
+  texture.minFilter = THREE.NearestFilter
+  texture.magFilter = THREE.NearestFilter
+  texture.wrapS = THREE.ClampToEdgeWrapping
+  texture.wrapT = THREE.ClampToEdgeWrapping
+  texture.generateMipmaps = false
+  texture.needsUpdate = true
+
+  return {
+    texture,
+    canvas,
+    count,
+    chars: CHARS,
+    charIndex: CHAR_INDEX,
+    strokeBase,
+    bins: BINS,
+    weights: WEIGHTS,
+    tileW,
+    tileH,
+    pad: PAD,
+    pitch,
+    atlasW,
+    atlasH,
+    glyphOf: (ch) => (CHAR_INDEX.has(ch) ? CHAR_INDEX.get(ch) : 0),
+  }
+}

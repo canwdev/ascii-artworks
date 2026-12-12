@@ -1,0 +1,1357 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ASCII 四季波纹麦田壁纸 · Whispering Wheat</title>
+  <style>
+    :root {
+      --hud-bg: rgba(16, 13, 10, 0.58);
+      --hud-border: rgba(255, 224, 150, 0.2);
+      --hud-text: #f6ead4;
+      --hud-muted: rgba(246, 234, 212, 0.68);
+      --accent: #f4b942;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0c0906;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--hud-text);
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #ascii-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+      touch-action: none;
+    }
+
+    .hud-wrapper {
+      position: fixed;
+      left: 50%;
+      bottom: 20px;
+      transform: translateX(-50%);
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      width: max-content;
+      max-width: calc(100vw - 24px);
+      transition: opacity 0.45s ease, transform 0.45s ease;
+    }
+
+    .hud-wrapper.hidden-ui {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(-50%) translateY(18px);
+    }
+
+    .hud-panel {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      padding: 11px 16px;
+      background: var(--hud-bg);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--hud-border);
+      border-radius: 18px;
+      box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5);
+    }
+
+    .hud-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 8px 12px;
+      width: 100%;
+    }
+
+    .group {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    .group-label {
+      font-size: 11px;
+      color: var(--hud-muted);
+      margin-right: 2px;
+      letter-spacing: 0.04em;
+    }
+
+    .btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--hud-text);
+      font-size: 12px;
+      line-height: 1;
+      padding: 6px 11px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.12s ease;
+      white-space: nowrap;
+    }
+
+    .btn:hover {
+      background: rgba(255, 255, 255, 0.15);
+      border-color: rgba(255, 255, 255, 0.3);
+    }
+
+    .btn:active {
+      transform: scale(0.96);
+    }
+
+    .btn.active {
+      background: rgba(244, 185, 66, 0.22);
+      border-color: var(--accent);
+      color: #fff3d6;
+      font-weight: 600;
+    }
+
+    .divider {
+      width: 1px;
+      height: 18px;
+      background: rgba(255, 255, 255, 0.14);
+    }
+
+    .slider-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    .control-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--hud-muted);
+    }
+
+    .control-item span {
+      white-space: nowrap;
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 72px;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.2);
+      outline: none;
+      cursor: pointer;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      background: var(--accent);
+      border: 2px solid #18130e;
+      box-shadow: 0 0 8px rgba(244, 185, 66, 0.55);
+      transition: transform 0.15s ease;
+    }
+
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.18);
+    }
+
+    input[type="range"]::-moz-range-thumb {
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      background: var(--accent);
+      border: 2px solid #18130e;
+      cursor: pointer;
+    }
+
+    .restore-btn {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      z-index: 25;
+      opacity: 0;
+      pointer-events: none;
+      background: var(--hud-bg);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--hud-border);
+      color: var(--hud-text);
+      font-size: 12px;
+      padding: 7px 13px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: opacity 0.35s ease, background 0.2s ease;
+    }
+
+    .restore-btn.visible {
+      opacity: 0.72;
+      pointer-events: auto;
+    }
+
+    .restore-btn:hover {
+      opacity: 1;
+      background: rgba(28, 22, 16, 0.85);
+    }
+
+    @media (max-width: 700px) {
+      .divider {
+        display: none;
+      }
+      .hud-panel {
+        padding: 10px 12px;
+        gap: 7px;
+      }
+      input[type="range"] {
+        width: 58px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="ascii-canvas" aria-label="ASCII 四季波纹麦田动态壁纸"></canvas>
+
+  <div class="hud-wrapper" id="hud-wrapper">
+    <div class="hud-panel">
+      <div class="hud-row">
+        <div class="group" id="season-group">
+          <span class="group-label">季节</span>
+          <button class="btn" data-season="spring">春</button>
+          <button class="btn" data-season="summer">夏</button>
+          <button class="btn active" data-season="autumn">秋</button>
+          <button class="btn" data-season="winter">冬</button>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="group" id="light-group">
+          <span class="group-label">光影</span>
+          <button class="btn" data-light="noon">清晨</button>
+          <button class="btn" data-light="midday">午后</button>
+          <button class="btn active" data-light="pinkdusk">晚霞</button>
+          <button class="btn" data-light="sunset">落日</button>
+          <button class="btn" data-light="night">星夜</button>
+        </div>
+      </div>
+
+      <div class="hud-row">
+        <div class="slider-group">
+          <label class="control-item">
+            <span>风力</span>
+            <input type="range" id="wind-speed" min="0.2" max="2.8" step="0.1" value="1.0" />
+          </label>
+          <label class="control-item">
+            <span>波纹</span>
+            <input type="range" id="wave-amp" min="0.3" max="2.2" step="0.1" value="1.1" />
+          </label>
+          <label class="control-item">
+            <span>密度</span>
+            <input type="range" id="char-density" min="11" max="20" step="1" value="14" />
+          </label>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="group">
+          <button class="btn" id="toggle-play">暂停</button>
+          <button class="btn" id="toggle-hud">隐藏控制栏</button>
+          <button class="btn" id="toggle-fullscreen">全屏</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <button class="restore-btn" id="restore-hud">显示控制栏</button>
+
+  <script>
+    (function () {
+      const canvas = document.getElementById('ascii-canvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      const hudWrapper = document.getElementById('hud-wrapper');
+      const restoreBtn = document.getElementById('restore-hud');
+      const seasonButtons = document.querySelectorAll('#season-group .btn');
+      const lightButtons = document.querySelectorAll('#light-group .btn');
+      const windSpeedInput = document.getElementById('wind-speed');
+      const waveAmpInput = document.getElementById('wave-amp');
+      const charDensityInput = document.getElementById('char-density');
+      const togglePlayBtn = document.getElementById('toggle-play');
+      const toggleHudBtn = document.getElementById('toggle-hud');
+      const toggleFullscreenBtn = document.getElementById('toggle-fullscreen');
+
+      // 2D Perlin-style gradient noise
+      const PERM = new Uint8Array(512);
+      (function initNoise() {
+        const p = new Uint8Array(256);
+        for (let i = 0; i < 256; i++) p[i] = i;
+        let seed = 1337;
+        for (let i = 255; i > 0; i--) {
+          seed = (seed * 16807) % 2147483647;
+          const j = seed % (i + 1);
+          const tmp = p[i];
+          p[i] = p[j];
+          p[j] = tmp;
+        }
+        for (let i = 0; i < 512; i++) PERM[i] = p[i & 255];
+      })();
+
+      function fade(t) {
+        return t * t * t * (t * (t * 6 - 15) + 10);
+      }
+
+      function grad2(hash, x, y) {
+        const h = hash & 7;
+        const u = h < 4 ? x : y;
+        const v = h < 4 ? y : x;
+        return ((h & 1) !== 0 ? -u : u) + ((h & 2) !== 0 ? -2.0 * v : 2.0 * v);
+      }
+
+      function perlin2(x, y) {
+        const X = Math.floor(x) & 255;
+        const Y = Math.floor(y) & 255;
+        const xf = x - Math.floor(x);
+        const yf = y - Math.floor(y);
+        const u = fade(xf);
+        const v = fade(yf);
+        const aa = PERM[PERM[X] + Y];
+        const ab = PERM[PERM[X] + Y + 1];
+        const ba = PERM[PERM[X + 1] + Y];
+        const bb = PERM[PERM[X + 1] + Y + 1];
+        const x1 = lerp(grad2(aa, xf, yf), grad2(ba, xf - 1, yf), u);
+        const x2 = lerp(grad2(ab, xf, yf - 1), grad2(bb, xf - 1, yf - 1), u);
+        return lerp(x1, x2, v) * 0.45;
+      }
+
+      const SEASONS = {
+        spring: {
+          label: '春',
+          bgTint: [18, 42, 28],
+          wheatShadow: [24, 62, 34],
+          wheatBase: [86, 174, 96],
+          wheatCrest: [204, 246, 148],
+          hillColor: [36, 76, 48],
+          moteColor: [215, 255, 175],
+          weatherColor: [186, 226, 238],
+          sparsity: 0.24,
+          windMul: 0.72,
+          ampMul: 0.78,
+          stiffness: 1.0,
+          heads: [',', "'", ';', 'v', '*'],
+          stalks: ['|', 'l', ';', ','],
+          weatherType: 'rain',
+          accent: '#8ee08a'
+        },
+        summer: {
+          label: '夏',
+          bgTint: [14, 46, 42],
+          wheatShadow: [14, 72, 48],
+          wheatBase: [46, 164, 94],
+          wheatCrest: [198, 245, 92],
+          hillColor: [26, 86, 56],
+          moteColor: [232, 255, 138],
+          weatherColor: [220, 255, 150],
+          sparsity: 0.04,
+          windMul: 1.05,
+          ampMul: 1.08,
+          stiffness: 1.0,
+          heads: ['I', 'Y', 'W', '*', '"'],
+          stalks: ['|', 'I', 'l', '!'],
+          weatherType: 'firefly',
+          accent: '#6ee7a8'
+        },
+        autumn: {
+          label: '秋',
+          bgTint: [34, 20, 12],
+          wheatShadow: [78, 44, 14],
+          wheatBase: [202, 134, 34],
+          wheatCrest: [255, 224, 112],
+          hillColor: [72, 42, 20],
+          moteColor: [255, 234, 156],
+          weatherColor: [235, 124, 52],
+          sparsity: 0.06,
+          windMul: 1.18,
+          ampMul: 1.25,
+          stiffness: 1.0,
+          heads: ['#', '$', '%', '*', '@', '"'],
+          stalks: ['|', 'l', '!', ';'],
+          weatherType: 'leaves',
+          accent: '#f4b942'
+        },
+        winter: {
+          label: '冬',
+          bgTint: [18, 26, 38],
+          wheatShadow: [36, 48, 66],
+          wheatBase: [118, 148, 178],
+          wheatCrest: [226, 242, 255],
+          hillColor: [48, 64, 84],
+          moteColor: [220, 240, 255],
+          weatherColor: [232, 244, 255],
+          sparsity: 0.34,
+          windMul: 1.45,
+          ampMul: 0.72,
+          stiffness: 1.65,
+          heads: ['i', ':', '.', '_', '*'],
+          stalks: ['i', ':', '|', '.'],
+          weatherType: 'snow',
+          accent: '#9ad4ff'
+        }
+      };
+
+      const LIGHTS = {
+        noon: {
+          skyTop: [68, 128, 206],
+          skyMid: [132, 186, 234],
+          skyHorizon: [248, 234, 202],
+          celestialColor: [255, 250, 222],
+          celestialGlow: [255, 236, 172],
+          cloudColor: [250, 246, 238],
+          starAlpha: 0.0,
+          lightBoost: 0.24,
+          shadowGlow: 6
+        },
+        midday: {
+          skyTop: [228, 156, 104],
+          skyMid: [252, 204, 136],
+          skyHorizon: [255, 242, 198],
+          celestialColor: [255, 252, 232],
+          celestialGlow: [255, 232, 176],
+          cloudColor: [255, 250, 238],
+          starAlpha: 0.0,
+          lightBoost: 0.52,
+          shadowGlow: 9
+        },
+        pinkdusk: {
+          skyTop: [122, 158, 242],
+          skyMid: [255, 154, 196],
+          skyHorizon: [255, 212, 188],
+          celestialColor: [255, 246, 220],
+          celestialGlow: [255, 198, 180],
+          cloudColor: [255, 246, 250],
+          starAlpha: 0.0,
+          lightBoost: 0.36,
+          shadowGlow: 8
+        },
+        sunset: {
+          skyTop: [107, 54, 108],
+          skyMid: [240, 106, 56],
+          skyHorizon: [255, 203, 87],
+          celestialColor: [255, 232, 160],
+          celestialGlow: [255, 170, 76],
+          cloudColor: [255, 214, 156],
+          starAlpha: 0.06,
+          lightBoost: 0.28,
+          shadowGlow: 10
+        },
+        night: {
+          skyTop: [6, 10, 24],
+          skyMid: [14, 26, 58],
+          skyHorizon: [29, 51, 94],
+          celestialColor: [228, 240, 255],
+          celestialGlow: [120, 162, 235],
+          cloudColor: [64, 86, 132],
+          starAlpha: 0.92,
+          lightBoost: -0.22,
+          shadowGlow: 12
+        }
+      };
+
+      // ASCII Constellations (normalized sky coordinates)
+      const CONSTELLATIONS = [
+        {
+          stars: [[0.14, 0.11], [0.19, 0.14], [0.24, 0.12], [0.28, 0.16], [0.33, 0.14], [0.35, 0.20], [0.29, 0.21]],
+          links: [[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,3]]
+        },
+        {
+          stars: [[0.48, 0.08], [0.53, 0.13], [0.50, 0.19], [0.57, 0.17], [0.61, 0.10]],
+          links: [[0,1],[1,2],[2,3],[3,4],[4,1]]
+        }
+      ];
+
+      function cloneSeasonLight(seasonKey, lightKey) {
+        const s = SEASONS[seasonKey];
+        const l = LIGHTS[lightKey];
+        const isDay = l.lightBoost > 0;
+        const skyTintMix = isDay ? 0.0 : 0.24;
+        const boostTone = isDay ? [255, 248, 224] : l.skyTop;
+        const boostAmt = isDay ? l.lightBoost : 0.18;
+        return {
+          skyTop: mixColor(l.skyTop, s.bgTint, skyTintMix),
+          skyMid: mixColor(l.skyMid, s.bgTint, skyTintMix),
+          skyHorizon: mixColor(l.skyHorizon, s.bgTint, skyTintMix),
+          celestialColor: l.celestialColor.slice(),
+          celestialGlow: l.celestialGlow.slice(),
+          cloudColor: l.cloudColor.slice(),
+          hillColor: mixColor(s.hillColor, l.skyHorizon, isDay ? 0.42 : 0.18),
+          wheatShadow: mixColor(s.wheatShadow, isDay ? s.wheatBase : l.skyTop, isDay ? 0.48 : 0.28),
+          wheatBase: mixColor(s.wheatBase, boostTone, boostAmt),
+          wheatCrest: mixColor(s.wheatCrest, [255, 252, 234], isDay ? 0.42 : 0.18),
+          moteColor: s.moteColor.slice(),
+          weatherColor: s.weatherColor.slice(),
+          sparsity: s.sparsity,
+          windMul: s.windMul,
+          ampMul: s.ampMul,
+          stiffness: s.stiffness,
+          lightBoost: l.lightBoost,
+          starAlpha: l.starAlpha,
+          shadowGlow: l.shadowGlow
+        };
+      }
+
+      const state = {
+        seasonKey: 'autumn',
+        lightKey: 'pinkdusk',
+        windSpeed: 1.0,
+        waveAmp: 1.1,
+        fontSize: 14,
+        paused: false,
+        hudHidden: false,
+        autoHideTimer: null,
+        time: 0,
+        turbineAngle: 0,
+        lastTimestamp: 0,
+        rafId: null,
+        cols: 0,
+        rows: 0,
+        cellW: 0,
+        cellH: 0,
+        dpr: 1,
+        pointer: { x: -1, y: -1, vx: 0, vy: 0, active: false },
+        ripples: [],
+        disturbedMotes: [],
+        ambientMotes: [],
+        weatherParticles: [],
+        birds: [],
+        stars: [],
+        // Smooth 1.5s transition state
+        currentPalette: cloneSeasonLight('autumn', 'pinkdusk'),
+        fromPalette: cloneSeasonLight('autumn', 'pinkdusk'),
+        targetPalette: cloneSeasonLight('autumn', 'pinkdusk'),
+        transitionProgress: 1.0,
+        transitionDuration: 1.5
+      };
+
+      const STORAGE_KEY = 'ascii_wheat_wallpaper_config_v1';
+
+      function saveConfig() {
+        try {
+          const payload = {
+            seasonKey: state.seasonKey,
+            lightKey: state.lightKey,
+            windSpeed: state.windSpeed,
+            waveAmp: state.waveAmp,
+            fontSize: state.fontSize,
+            hudHidden: state.hudHidden
+          };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+        } catch (e) {}
+      }
+
+      function loadConfig() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return;
+          const cfg = JSON.parse(raw);
+          if (cfg && typeof cfg === 'object') {
+            if (cfg.seasonKey && SEASONS[cfg.seasonKey]) state.seasonKey = cfg.seasonKey;
+            if (cfg.lightKey && LIGHTS[cfg.lightKey]) state.lightKey = cfg.lightKey;
+            if (typeof cfg.windSpeed === 'number' && !Number.isNaN(cfg.windSpeed)) {
+              state.windSpeed = clamp(cfg.windSpeed, 0.2, 2.8);
+            }
+            if (typeof cfg.waveAmp === 'number' && !Number.isNaN(cfg.waveAmp)) {
+              state.waveAmp = clamp(cfg.waveAmp, 0.3, 2.2);
+            }
+            if (typeof cfg.fontSize === 'number' && !Number.isNaN(cfg.fontSize)) {
+              state.fontSize = Math.round(clamp(cfg.fontSize, 11, 20));
+            }
+            if (typeof cfg.hudHidden === 'boolean') {
+              state.hudHidden = cfg.hudHidden;
+            }
+          }
+        } catch (e) {}
+      }
+
+      function applyConfigToUI() {
+        seasonButtons.forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.season === state.seasonKey);
+        });
+        lightButtons.forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.light === state.lightKey);
+        });
+        windSpeedInput.value = String(state.windSpeed);
+        waveAmpInput.value = String(state.waveAmp);
+        charDensityInput.value = String(state.fontSize);
+        hudWrapper.classList.toggle('hidden-ui', state.hudHidden);
+        restoreBtn.classList.toggle('visible', state.hudHidden);
+        document.documentElement.style.setProperty('--accent', SEASONS[state.seasonKey].accent);
+
+        const initialPalette = cloneSeasonLight(state.seasonKey, state.lightKey);
+        state.currentPalette = initialPalette;
+        state.fromPalette = initialPalette;
+        state.targetPalette = initialPalette;
+        state.transitionProgress = 1.0;
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function clamp(v, min, max) {
+        return v < min ? min : v > max ? max : v;
+      }
+
+      function mixColor(c1, c2, t) {
+        const k = clamp(t, 0, 1);
+        return [
+          Math.round(lerp(c1[0], c2[0], k)),
+          Math.round(lerp(c1[1], c2[1], k)),
+          Math.round(lerp(c1[2], c2[2], k))
+        ];
+      }
+
+      function rgbStr(c, alpha) {
+        if (alpha !== undefined && alpha < 0.999) {
+          return `rgba(${c[0]},${c[1]},${c[2]},${clamp(alpha, 0, 1).toFixed(2)})`;
+        }
+        return `rgb(${c[0]},${c[1]},${c[2]})`;
+      }
+
+      function hash2(x, y) {
+        const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+        return n - Math.floor(n);
+      }
+
+      function smoothstep(t) {
+        return t * t * (3 - 2 * t);
+      }
+
+      function interpolatePalette(fromP, toP, rawT) {
+        const t = smoothstep(clamp(rawT, 0, 1));
+        return {
+          skyTop: mixColor(fromP.skyTop, toP.skyTop, t),
+          skyMid: mixColor(fromP.skyMid, toP.skyMid, t),
+          skyHorizon: mixColor(fromP.skyHorizon, toP.skyHorizon, t),
+          celestialColor: mixColor(fromP.celestialColor, toP.celestialColor, t),
+          celestialGlow: mixColor(fromP.celestialGlow, toP.celestialGlow, t),
+          cloudColor: mixColor(fromP.cloudColor, toP.cloudColor, t),
+          hillColor: mixColor(fromP.hillColor, toP.hillColor, t),
+          wheatShadow: mixColor(fromP.wheatShadow, toP.wheatShadow, t),
+          wheatBase: mixColor(fromP.wheatBase, toP.wheatBase, t),
+          wheatCrest: mixColor(fromP.wheatCrest, toP.wheatCrest, t),
+          moteColor: mixColor(fromP.moteColor, toP.moteColor, t),
+          weatherColor: mixColor(fromP.weatherColor, toP.weatherColor, t),
+          sparsity: lerp(fromP.sparsity, toP.sparsity, t),
+          windMul: lerp(fromP.windMul, toP.windMul, t),
+          ampMul: lerp(fromP.ampMul, toP.ampMul, t),
+          stiffness: lerp(fromP.stiffness, toP.stiffness, t),
+          lightBoost: lerp(fromP.lightBoost, toP.lightBoost, t),
+          starAlpha: lerp(fromP.starAlpha, toP.starAlpha, t),
+          shadowGlow: lerp(fromP.shadowGlow, toP.shadowGlow, t)
+        };
+      }
+
+      function startTransition() {
+        state.fromPalette = interpolatePalette(state.fromPalette, state.targetPalette, state.transitionProgress);
+        state.targetPalette = cloneSeasonLight(state.seasonKey, state.lightKey);
+        state.transitionProgress = 0.0;
+        document.documentElement.style.setProperty('--accent', SEASONS[state.seasonKey].accent);
+      }
+
+      function initSceneEntities() {
+        state.stars = [];
+        const starCount = Math.max(30, Math.floor(state.cols * 0.5));
+        for (let i = 0; i < starCount; i++) {
+          state.stars.push({
+            x: Math.random(),
+            y: Math.random() * 0.34,
+            phase: Math.random() * Math.PI * 2,
+            speed: 0.9 + Math.random() * 2.2,
+            ch: Math.random() > 0.72 ? '+' : (Math.random() > 0.35 ? '*' : '.')
+          });
+        }
+
+        state.ambientMotes = [];
+        const moteCount = Math.max(24, Math.floor((state.cols * state.rows) / 160));
+        for (let i = 0; i < moteCount; i++) {
+          state.ambientMotes.push({
+            x: Math.random(),
+            y: 0.28 + Math.random() * 0.68,
+            vx: 0.015 + Math.random() * 0.03,
+            vy: (Math.random() - 0.5) * 0.014,
+            phase: Math.random() * Math.PI * 2,
+            ch: Math.random() > 0.6 ? '*' : '.'
+          });
+        }
+
+        state.weatherParticles = [];
+        const weatherCount = Math.max(40, Math.floor((state.cols * state.rows) / 95));
+        for (let i = 0; i < weatherCount; i++) {
+          state.weatherParticles.push({
+            x: Math.random(),
+            y: Math.random(),
+            speed: 0.65 + Math.random() * 0.85,
+            phase: Math.random() * Math.PI * 2,
+            ch: Math.random() > 0.5 ? '*' : '.'
+          });
+        }
+
+        state.birds = [
+          { x: -0.08, y: 0.14, speed: 0.045, phase: 0.0 },
+          { x: -0.14, y: 0.17, speed: 0.043, phase: 1.4 },
+          { x: -0.11, y: 0.12, speed: 0.047, phase: 2.5 }
+        ];
+      }
+
+      function resize() {
+        state.dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        canvas.width = Math.floor(w * state.dpr);
+        canvas.height = Math.floor(h * state.dpr);
+        canvas.style.width = w + 'px';
+        canvas.style.height = h + 'px';
+
+        ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+        const fs = state.fontSize;
+        ctx.font = `${fs}px "JetBrains Mono", "Fira Code", "SF Mono", "Cascadia Code", Consolas, monospace`;
+        ctx.textBaseline = 'top';
+        ctx.textAlign = 'left';
+
+        const metrics = ctx.measureText('M');
+        state.cellW = Math.max(6, metrics.width * 1.04);
+        state.cellH = Math.max(10, fs * 1.18);
+        state.cols = Math.ceil(w / state.cellW);
+        state.rows = Math.ceil(h / state.cellH);
+
+        initSceneEntities();
+      }
+
+      function addRipple(normX, normY, strength) {
+        state.ripples.push({
+          x: normX,
+          y: normY,
+          radius: 0.01,
+          speed: 0.38,
+          strength: strength || 1.0,
+          life: 1.0
+        });
+        if (state.ripples.length > 8) {
+          state.ripples.shift();
+        }
+      }
+
+      function spawnDisturbedMotes(normX, normY, count) {
+        if (normY < 0.34) return;
+        for (let i = 0; i < count; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const spd = 0.03 + Math.random() * 0.09;
+          state.disturbedMotes.push({
+            x: normX + (Math.random() - 0.5) * 0.03,
+            y: normY + (Math.random() - 0.5) * 0.03,
+            vx: Math.cos(angle) * spd + state.windSpeed * 0.04,
+            vy: -0.04 - Math.random() * 0.07,
+            life: 1.0,
+            ch: Math.random() > 0.45 ? '*' : '.'
+          });
+        }
+        if (state.disturbedMotes.length > 90) {
+          state.disturbedMotes.splice(0, state.disturbedMotes.length - 90);
+        }
+      }
+
+      function sampleWindField(nx, ny, t, p) {
+        const ws = state.windSpeed * p.windMul;
+        const amp = state.waveAmp * p.ampMul;
+        const stiff = p.stiffness;
+
+        // 2D Perlin noise + multi-sine wave superposition
+        const noiseVal = perlin2(nx * 5.2 - t * 0.55 * ws, ny * 3.8 + t * 0.18);
+        const w1 = Math.sin(nx * 10.5 - t * 2.1 * ws * stiff + ny * 3.0);
+        const w2 = Math.sin(nx * 19.5 - t * 3.2 * ws * stiff - ny * 4.5) * 0.5;
+        let wave = (noiseVal * 1.15 + w1 * 0.55 + w2 * 0.35) * amp;
+
+        // Cursor radial push wake
+        if (state.pointer.active && state.pointer.x >= 0) {
+          const dx = nx - state.pointer.x;
+          const dy = (ny - state.pointer.y) * 0.72;
+          const dist = Math.sqrt(dx * dx + dy * dy);
+          if (dist < 0.18 && dist > 0.0001) {
+            const falloff = 1 - dist / 0.18;
+            const radialPush = (dx / dist) * 1.35 + state.pointer.vx * 16;
+            wave += falloff * falloff * clamp(radialPush, -1.7, 1.7);
+          }
+        }
+
+        // Expanding click/tap ripples
+        for (let i = 0; i < state.ripples.length; i++) {
+          const rp = state.ripples[i];
+          const dx = nx - rp.x;
+          const dy = (ny - rp.y) * 0.72;
+          const dist = Math.sqrt(dx * dx + dy * dy);
+          const band = Math.abs(dist - rp.radius);
+          if (band < 0.09) {
+            const ring = Math.cos((band / 0.09) * Math.PI * 0.5);
+            wave += ring * rp.life * rp.strength * 1.45;
+          }
+        }
+
+        return wave;
+      }
+
+      function updateSimulation(dt) {
+        state.time += dt;
+        state.turbineAngle += dt * state.windSpeed * state.currentPalette.windMul * 2.1;
+
+        if (state.transitionProgress < 1.0) {
+          state.transitionProgress = Math.min(1.0, state.transitionProgress + dt / state.transitionDuration);
+          state.currentPalette = interpolatePalette(state.fromPalette, state.targetPalette, state.transitionProgress);
+        }
+
+        state.pointer.vx *= 0.88;
+        state.pointer.vy *= 0.88;
+
+        for (let i = state.ripples.length - 1; i >= 0; i--) {
+          const rp = state.ripples[i];
+          rp.radius += rp.speed * dt;
+          rp.life -= dt * 0.42;
+          if (rp.life <= 0) state.ripples.splice(i, 1);
+        }
+
+        // Disturbed pollen/fireflies scatter with wind then fall gently
+        const windDrift = state.windSpeed * state.currentPalette.windMul * 0.035;
+        for (let i = state.disturbedMotes.length - 1; i >= 0; i--) {
+          const m = state.disturbedMotes[i];
+          m.vx += (windDrift - m.vx) * dt * 1.2;
+          m.vy += 0.065 * dt; // gentle gravity
+          m.x += m.vx * dt;
+          m.y += m.vy * dt;
+          m.life -= dt * 0.42;
+          if (m.life <= 0 || m.y > 1.02) {
+            state.disturbedMotes.splice(i, 1);
+          }
+        }
+
+        for (let i = 0; i < state.ambientMotes.length; i++) {
+          const m = state.ambientMotes[i];
+          m.x += m.vx * state.windSpeed * dt;
+          m.y += (m.vy + Math.sin(state.time * 1.5 + m.phase) * 0.012) * dt;
+          if (m.x > 1.03) m.x = -0.03;
+          if (m.y < 0.24) m.y = 0.96;
+          if (m.y > 0.98) m.y = 0.26;
+        }
+
+        // Weather particles (rain / leaves / snow)
+        const weatherType = SEASONS[state.seasonKey].weatherType;
+        for (let i = 0; i < state.weatherParticles.length; i++) {
+          const wp = state.weatherParticles[i];
+          if (weatherType === 'rain') {
+            wp.x += 0.12 * state.windSpeed * dt;
+            wp.y += 0.65 * wp.speed * dt;
+          } else if (weatherType === 'snow') {
+            wp.x += (0.14 * state.windSpeed + Math.sin(state.time * 2.2 + wp.phase) * 0.04) * dt;
+            wp.y += 0.16 * wp.speed * dt;
+          } else if (weatherType === 'leaves') {
+            wp.x += (0.09 * state.windSpeed + Math.cos(state.time * 1.8 + wp.phase) * 0.03) * dt;
+            wp.y += 0.11 * wp.speed * dt;
+          } else {
+            wp.x += 0.02 * state.windSpeed * dt;
+            wp.y += Math.sin(state.time * 1.4 + wp.phase) * 0.02 * dt;
+          }
+          if (wp.x > 1.04) wp.x = -0.04;
+          if (wp.y > 1.04) {
+            wp.y = -0.04;
+            wp.x = Math.random();
+          }
+        }
+
+        // Flying birds across sky
+        for (let i = 0; i < state.birds.length; i++) {
+          const b = state.birds[i];
+          b.x += b.speed * dt;
+          b.y += Math.sin(state.time * 1.3 + b.phase) * 0.008 * dt;
+          if (b.x > 1.15) {
+            b.x = -0.15 - Math.random() * 0.3;
+            b.y = 0.08 + Math.random() * 0.18;
+          }
+        }
+      }
+
+      function render() {
+        const p = state.currentPalette;
+        const season = SEASONS[state.seasonKey];
+        const cols = state.cols;
+        const rows = state.rows;
+        const cellW = state.cellW;
+        const cellH = state.cellH;
+        const t = state.time;
+
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+
+        ctx.font = `${state.fontSize}px "JetBrains Mono", "Fira Code", "SF Mono", "Cascadia Code", Consolas, monospace`;
+        ctx.textBaseline = 'top';
+        ctx.shadowBlur = 0;
+
+        const horizonRow = Math.floor(rows * 0.37);
+        const bottomTint = p.lightBoost > 0 ? p.wheatShadow : mixColor(p.wheatShadow, [8, 6, 4], 0.45);
+        const midGround = mixColor(p.hillColor, p.wheatShadow, 0.45);
+
+        // Ultra-soft multi-stop gradient + subtle CRT Scanlines
+        const isDay = p.lightBoost > 0;
+        const sky0 = p.skyTop;
+        const sky1 = mixColor(p.skyTop, p.skyMid, 0.5);
+        const sky2 = p.skyMid;
+        const sky3 = mixColor(p.skyMid, p.skyHorizon, 0.55);
+        const sky4 = p.skyHorizon;
+        const horBlend = mixColor(p.skyHorizon, isDay ? p.wheatBase : midGround, isDay ? 0.45 : 0.55);
+        const fieldMid = isDay ? mixColor(midGround, p.wheatBase, 0.45) : midGround;
+        const fieldBot = isDay ? mixColor(bottomTint, p.wheatBase, 0.25) : mixColor(bottomTint, [8, 6, 4], 0.25);
+
+        const grad = ctx.createLinearGradient(0, 0, 0, h);
+        grad.addColorStop(0.00, rgbStr(sky0));
+        grad.addColorStop(0.13, rgbStr(sky1));
+        grad.addColorStop(0.25, rgbStr(sky2));
+        grad.addColorStop(0.33, rgbStr(sky3));
+        grad.addColorStop(0.39, rgbStr(sky4));
+        grad.addColorStop(0.47, rgbStr(horBlend));
+        grad.addColorStop(0.64, rgbStr(fieldMid));
+        grad.addColorStop(1.00, rgbStr(fieldBot));
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+
+        // Subtle horizontal CRT scanlines
+        ctx.fillStyle = p.lightBoost > 0.45 ? 'rgba(0, 0, 0, 0.04)' : (isDay ? 'rgba(0, 0, 0, 0.08)' : 'rgba(0, 0, 0, 0.20)');
+        for (let y = 0; y < h; y += 3) {
+          ctx.fillRect(0, y, w, 1);
+        }
+
+        // 1. Stars & ASCII Constellations (visible in sunset/night)
+        if (p.starAlpha > 0.02) {
+          for (let i = 0; i < state.stars.length; i++) {
+            const s = state.stars[i];
+            const c = Math.floor(s.x * cols);
+            const r = Math.floor(s.y * rows);
+            if (r >= horizonRow - 2) continue;
+            const twinkle = 0.45 + 0.55 * Math.sin(t * s.speed + s.phase);
+            ctx.fillStyle = rgbStr(p.celestialColor, p.starAlpha * twinkle);
+            ctx.fillText(s.ch, c * cellW, r * cellH);
+          }
+
+          // Constellations in night mode
+          if (p.starAlpha > 0.45) {
+            ctx.shadowColor = rgbStr(p.celestialGlow);
+            ctx.shadowBlur = p.shadowGlow;
+            for (let k = 0; k < CONSTELLATIONS.length; k++) {
+              const con = CONSTELLATIONS[k];
+              // Draw faint ASCII link dots
+              for (let l = 0; l < con.links.length; l++) {
+                const a = con.stars[con.links[l][0]];
+                const b = con.stars[con.links[l][1]];
+                const steps = 6;
+                for (let s = 1; s < steps; s++) {
+                  const lx = lerp(a[0], b[0], s / steps);
+                  const ly = lerp(a[1], b[1], s / steps);
+                  ctx.fillStyle = rgbStr(p.celestialGlow, p.starAlpha * 0.32);
+                  ctx.fillText('·', lx * w, ly * h);
+                }
+              }
+              // Draw bright constellation nodes
+              for (let s = 0; s < con.stars.length; s++) {
+                const st = con.stars[s];
+                const pulse = 0.65 + 0.35 * Math.sin(t * 2.0 + s + k);
+                ctx.fillStyle = rgbStr(p.celestialColor, p.starAlpha * pulse);
+                ctx.fillText('*', st[0] * w, st[1] * h);
+              }
+            }
+            ctx.shadowBlur = 0;
+          }
+        }
+
+        // 2. Drifting ASCII clouds
+        for (let r = 0; r < horizonRow; r++) {
+          const ny = r / rows;
+          for (let c = 0; c < cols; c++) {
+            const nx = c / cols;
+            const cloudDrift = nx - t * 0.012 * state.windSpeed;
+            const cloudNoise =
+              Math.sin(cloudDrift * 14 + ny * 9) +
+              Math.cos(cloudDrift * 23 - ny * 15) * 0.6;
+            if (ny > 0.05 && ny < 0.31 && cloudNoise > 1.05) {
+              const density = clamp((cloudNoise - 1.05) / 0.55, 0, 1);
+              const cloudChars = ['.', '-', '~', '=', '~', '-'];
+              const ch = cloudChars[Math.floor(density * (cloudChars.length - 1))];
+              ctx.fillStyle = rgbStr(p.cloudColor, 0.28 + density * 0.42);
+              ctx.fillText(ch, c * cellW, r * cellH);
+            }
+          }
+        }
+
+        // 3. Flying ASCII birds (v / w alternating)
+        for (let i = 0; i < state.birds.length; i++) {
+          const b = state.birds[i];
+          if (b.x >= 0 && b.x <= 1) {
+            const flap = Math.sin(t * 7.5 + b.phase) > 0 ? 'v' : 'w';
+            ctx.fillStyle = rgbStr(p.cloudColor, 0.75);
+            ctx.fillText(flap, b.x * w, b.y * h);
+          }
+        }
+
+        // 4. Distant hills
+        for (let c = 0; c < cols; c++) {
+          const nx = c / cols;
+          const hillH = Math.round(
+            Math.sin(nx * 7.2 + 0.6) * 1.6 +
+            Math.cos(nx * 15.0 - 1.2) * 0.9 +
+            1.8
+          );
+          const topR = horizonRow - Math.max(0, hillH);
+          for (let r = topR; r <= horizonRow; r++) {
+            if (r >= 0 && r < rows) {
+              const ch = r === topR ? (c % 2 === 0 ? '_' : '.') : '^';
+              ctx.fillStyle = rgbStr(p.hillColor, 0.72);
+              ctx.fillText(ch, c * cellW, r * cellH);
+            }
+          }
+        }
+
+        // 4b. White ASCII Wind Turbine on the right side
+        (function drawWindTurbine() {
+          const hubCol = Math.floor(cols * 0.80);
+          const baseRow = Math.min(rows - 4, horizonRow + Math.max(4, Math.floor(rows * 0.08)));
+          const towerHeight = Math.max(8, Math.floor(rows * 0.26));
+          const hubRow = Math.max(4, baseRow - towerHeight);
+          const bladeLenPx = Math.max(cellH * 5.5, Math.min(w, h) * 0.145);
+
+          const isNight = p.starAlpha > 0.45;
+          const towerMain = isNight ? [215, 228, 245] : [255, 255, 255];
+          const towerShade = isNight ? [168, 186, 212] : [232, 238, 244];
+
+          // Tower mast (tapering slightly toward the top)
+          for (let r = hubRow + 1; r <= baseRow; r++) {
+            const frac = (r - hubRow) / Math.max(1, baseRow - hubRow);
+            if (frac > 0.84) {
+              ctx.fillStyle = rgbStr(towerShade, 0.95);
+              ctx.fillText('/', (hubCol - 1) * cellW, r * cellH);
+              ctx.fillStyle = rgbStr(towerMain, 0.98);
+              ctx.fillText('|', hubCol * cellW, r * cellH);
+              ctx.fillStyle = rgbStr(towerShade, 0.95);
+              ctx.fillText('\\', (hubCol + 1) * cellW, r * cellH);
+            } else if (frac > 0.45) {
+              ctx.fillStyle = rgbStr(towerMain, 0.98);
+              ctx.fillText('||', (hubCol - 0.5) * cellW, r * cellH);
+            } else {
+              ctx.fillStyle = rgbStr(towerMain, 0.98);
+              ctx.fillText('|', hubCol * cellW, r * cellH);
+            }
+          }
+
+          // Three rotating ASCII blades
+          const hubX = hubCol * cellW + cellW * 0.45;
+          const hubY = hubRow * cellH + cellH * 0.45;
+          const stepPx = Math.max(cellW, cellH * 0.65) * 0.72;
+          const steps = Math.max(6, Math.floor(bladeLenPx / stepPx));
+
+          ctx.shadowColor = rgbStr(towerMain, 0.65);
+          ctx.shadowBlur = isNight ? 8 : 5;
+
+          for (let b = 0; b < 3; b++) {
+            const ang = state.turbineAngle + (b * Math.PI * 2) / 3;
+            const cosA = Math.cos(ang);
+            const sinA = Math.sin(ang);
+
+            // Pick ASCII glyph matching blade orientation
+            const normA = ((ang % Math.PI) + Math.PI) % Math.PI;
+            let bladeChar = '-';
+            if (normA >= Math.PI * 0.125 && normA < Math.PI * 0.375) bladeChar = '\\';
+            else if (normA >= Math.PI * 0.375 && normA < Math.PI * 0.625) bladeChar = '|';
+            else if (normA >= Math.PI * 0.625 && normA < Math.PI * 0.875) bladeChar = '/';
+
+            for (let i = 1; i <= steps; i++) {
+              const dist = (i / steps) * bladeLenPx;
+              const px = hubX + cosA * dist;
+              const py = hubY + sinA * dist;
+              const gx = Math.round(px / cellW) * cellW;
+              const gy = Math.round(py / cellH) * cellH;
+              const tipFade = i === steps ? 0.85 : 0.98;
+              ctx.fillStyle = rgbStr(i <= 2 ? towerMain : towerShade, tipFade);
+              ctx.fillText(i === steps ? '+' : bladeChar, gx, gy);
+            }
+          }
+
+          // Nacelle / Hub
+          ctx.fillStyle = rgbStr(towerMain, 1.0);
+          ctx.fillText('@', hubCol * cellW, hubRow * cellH);
+          ctx.shadowBlur = 0;
+        })();
+
+        // 5. Layered Rippling Wheat Field (with animated undulating sky-wheat boundary)
+        const fieldStart = horizonRow;
+        const fieldHeight = Math.max(1, rows - fieldStart);
+        const heads = season.heads;
+        const stalks = season.stalks;
+
+        // Precompute animated boundary offset per column so wheat skyline ripples against the sky
+        const colEdgeRows = new Int16Array(cols);
+        for (let c = 0; c < cols; c++) {
+          const nx = c / cols;
+          const edgeWave = sampleWindField(nx, 0.37, t, p);
+          colEdgeRows[c] = horizonRow + Math.round(edgeWave * 1.45);
+        }
+
+        for (let r = Math.max(0, fieldStart - 3); r < rows; r++) {
+          const ny = r / rows;
+          const depth = clamp((r - fieldStart) / fieldHeight, 0, 1);
+          const rowSeed = hash2(r * 1.7, 9.3);
+
+          for (let c = 0; c < cols; c++) {
+            const edgeRow = colEdgeRows[c];
+            if (r < edgeRow) continue;
+
+            const nx = c / cols;
+            const cellHash = hash2(c, r);
+            const isHorizonCrest = (r <= edgeRow + 1);
+
+            const clump = Math.sin(c * 0.45 + rowSeed * 6.28) * 0.5 + 0.5;
+            if (cellHash < p.sparsity + (1 - clump) * 0.14) {
+              continue;
+            }
+
+            const wave = sampleWindField(nx, ny, t, p);
+            const bend = clamp(wave, -1.6, 1.6);
+            const crest = clamp((wave + 0.45) * 0.55, 0, 1);
+
+            const stalkPhase = ((r - fieldStart) * 0.62 + cellHash * 0.85) % 1.0;
+            const isHead = isHorizonCrest || (stalkPhase < (0.38 + depth * 0.12));
+
+            let ch = '|';
+            if (isHead) {
+              if (bend > 0.55) {
+                ch = heads[Math.floor(cellHash * heads.length)];
+              } else if (bend < -0.35) {
+                ch = heads[(Math.floor(cellHash * heads.length) + 1) % heads.length];
+              } else {
+                ch = heads[Math.floor(cellHash * heads.length)];
+              }
+            } else {
+              if (bend > 0.24) {
+                ch = cellHash > 0.2 ? '/' : ')';
+              } else if (bend < -0.24) {
+                ch = cellHash > 0.2 ? '\\' : '(';
+              } else {
+                ch = stalks[Math.floor(cellHash * stalks.length)];
+              }
+            }
+
+            let colColor = mixColor(p.wheatShadow, p.wheatBase, 0.28 + depth * 0.58);
+            const highlight = clamp(crest * (0.46 + depth * 0.54) + (isHead ? 0.15 : 0), 0, 1);
+            colColor = mixColor(colColor, p.wheatCrest, highlight);
+
+            const swayPx = bend * (1.1 + depth * 2.5);
+            const alpha = 0.52 + depth * 0.48;
+
+            if (highlight > 0.78 && depth > 0.45) {
+              ctx.shadowColor = rgbStr(p.wheatCrest, 0.55);
+              ctx.shadowBlur = p.shadowGlow * 0.6;
+            } else {
+              ctx.shadowBlur = 0;
+            }
+
+            ctx.fillStyle = rgbStr(colColor, alpha);
+            ctx.fillText(ch, c * cellW + swayPx, r * cellH);
+          }
+        }
+        ctx.shadowBlur = 0;
+
+        // 6. Seasonal weather particles (spring rain / autumn leaves / winter snow)
+        const weatherType = season.weatherType;
+        if (weatherType !== 'firefly') {
+          for (let i = 0; i < state.weatherParticles.length; i++) {
+            const wp = state.weatherParticles[i];
+            let ch = '.';
+            let alpha = 0.75;
+            if (weatherType === 'rain') {
+              ch = '/';
+              alpha = 0.45;
+            } else if (weatherType === 'leaves') {
+              ch = i % 2 === 0 ? '~' : 'c';
+              alpha = 0.82;
+            } else if (weatherType === 'snow') {
+              ch = wp.ch;
+              alpha = 0.85;
+            }
+            ctx.fillStyle = rgbStr(p.weatherColor, alpha);
+            ctx.fillText(ch, wp.x * w, wp.y * h);
+          }
+        }
+
+        // 7. Ambient motes & cursor-disturbed pollen/fireflies
+        ctx.shadowColor = rgbStr(p.moteColor);
+        ctx.shadowBlur = p.shadowGlow;
+        for (let i = 0; i < state.ambientMotes.length; i++) {
+          const m = state.ambientMotes[i];
+          const pulse = 0.45 + 0.55 * Math.sin(t * 2.6 + m.phase);
+          ctx.fillStyle = rgbStr(p.moteColor, pulse * 0.9);
+          ctx.fillText(m.ch, m.x * w, m.y * h);
+        }
+        for (let i = 0; i < state.disturbedMotes.length; i++) {
+          const dm = state.disturbedMotes[i];
+          ctx.fillStyle = rgbStr(p.moteColor, dm.life * 0.95);
+          ctx.fillText(dm.ch, dm.x * w, dm.y * h);
+        }
+        ctx.shadowBlur = 0;
+      }
+
+      function loop(timestamp) {
+        if (!state.lastTimestamp) state.lastTimestamp = timestamp;
+        const dt = Math.min((timestamp - state.lastTimestamp) / 1000, 0.05);
+        state.lastTimestamp = timestamp;
+
+        if (!state.paused) {
+          updateSimulation(dt);
+        }
+        render();
+        state.rafId = requestAnimationFrame(loop);
+      }
+
+      function setSeason(key) {
+        if (!SEASONS[key]) return;
+        state.seasonKey = key;
+        seasonButtons.forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.season === key);
+        });
+        startTransition();
+        saveConfig();
+      }
+
+      function setLight(key) {
+        if (!LIGHTS[key]) return;
+        state.lightKey = key;
+        lightButtons.forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.light === key);
+        });
+        startTransition();
+      }
+
+
+      function togglePause() {
+        state.paused = !state.paused;
+        togglePlayBtn.textContent = state.paused ? '继续' : '暂停';
+        togglePlayBtn.classList.toggle('active', state.paused);
+      }
+
+      function toggleHud() {
+        state.hudHidden = !state.hudHidden;
+        hudWrapper.classList.toggle('hidden-ui', state.hudHidden);
+        restoreBtn.classList.toggle('visible', state.hudHidden);
+        saveConfig();
+      }
+
+      function toggleFullscreen() {
+        if (!document.fullscreenElement) {
+          const el = document.documentElement;
+          if (el.requestFullscreen) {
+            el.requestFullscreen().catch(() => {});
+          }
+        } else if (document.exitFullscreen) {
+          document.exitFullscreen().catch(() => {});
+        }
+      }
+
+      seasonButtons.forEach((btn) => {
+        btn.addEventListener('click', () => setSeason(btn.dataset.season));
+      });
+
+      lightButtons.forEach((btn) => {
+        btn.addEventListener('click', () => setLight(btn.dataset.light));
+      });
+
+
+      windSpeedInput.addEventListener('input', (e) => {
+        state.windSpeed = parseFloat(e.target.value);
+        saveConfig();
+      });
+
+      waveAmpInput.addEventListener('input', (e) => {
+        state.waveAmp = parseFloat(e.target.value);
+        saveConfig();
+      });
+
+      charDensityInput.addEventListener('input', (e) => {
+        state.fontSize = parseInt(e.target.value, 10);
+        saveConfig();
+        resize();
+      });
+
+      togglePlayBtn.addEventListener('click', togglePause);
+      toggleHudBtn.addEventListener('click', toggleHud);
+      restoreBtn.addEventListener('click', toggleHud);
+      toggleFullscreenBtn.addEventListener('click', toggleFullscreen);
+
+      canvas.addEventListener('pointermove', (e) => {
+        const nx = e.clientX / window.innerWidth;
+        const ny = e.clientY / window.innerHeight;
+        if (state.pointer.x >= 0) {
+          state.pointer.vx = nx - state.pointer.x;
+          state.pointer.vy = ny - state.pointer.y;
+          const speed = Math.hypot(state.pointer.vx, state.pointer.vy);
+          if (speed > 0.004 && Math.random() < 0.6) {
+            spawnDisturbedMotes(nx, ny, 2);
+          }
+        }
+        state.pointer.x = nx;
+        state.pointer.y = ny;
+        state.pointer.active = true;
+      });
+
+      canvas.addEventListener('pointerleave', () => {
+        state.pointer.active = false;
+      });
+
+      canvas.addEventListener('pointerdown', (e) => {
+        const nx = e.clientX / window.innerWidth;
+        const ny = e.clientY / window.innerHeight;
+        state.pointer.x = nx;
+        state.pointer.y = ny;
+        state.pointer.active = true;
+        addRipple(nx, ny, 1.3);
+        spawnDisturbedMotes(nx, ny, 8);
+      });
+
+      document.addEventListener('fullscreenchange', () => {
+        toggleFullscreenBtn.textContent = document.fullscreenElement ? '退出全屏' : '全屏';
+      });
+
+      window.addEventListener('resize', resize);
+
+      loadConfig();
+      applyConfigToUI();
+      resize();
+      if (state.rafId) cancelAnimationFrame(state.rafId);
+      state.rafId = requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>
