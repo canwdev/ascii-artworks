@@ -28,6 +28,9 @@ onMounted(() => {
   engine.setWaveAmp(settings.value.waveAmp)
   engine.setDensity(settings.value.fontSize)
   engine.setPaused(settings.value.paused)
+  engine.setLightAuto(settings.value.light === 'auto')
+  engine.setShowTurbine(settings.value.showTurbine)
+  engine.setCelestial(settings.value.celestial)
   engine.start()
   if (!foreground.value) engine.stop()
   window.__anemoi = engine
@@ -47,6 +50,10 @@ watch(foreground, (on) => {
 watch(seasonKey, (v) => engine?.setSeason(v))
 watch(lightKey, (v) => engine?.setLight(v))
 watch(
+  () => settings.value.light,
+  (v) => engine?.setLightAuto(v === 'auto'),
+)
+watch(
   () => settings.value.windSpeed,
   (v) => engine?.setWindSpeed(v),
 )
@@ -61,6 +68,14 @@ watch(
 watch(
   () => settings.value.paused,
   (v) => engine?.setPaused(v),
+)
+watch(
+  () => settings.value.showTurbine,
+  (v) => engine?.setShowTurbine(v),
+)
+watch(
+  () => settings.value.celestial,
+  (v) => engine?.setCelestial(v),
 )
 </script>
 

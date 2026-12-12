@@ -1,5 +1,5 @@
 :root {
-  --panel-bg: rgba(14, 12, 10, 0.55);
+  --panel-bg: rgba(14, 12, 10, 0.88);
   --panel-border: rgba(255, 255, 255, 0.1);
   --ink: #f4e8d3;
   --ink-dim: rgba(244, 232, 211, 0.52);
@@ -28,7 +28,6 @@ body,
   display: block;
   width: 100%;
   height: 100%;
-  cursor: crosshair;
   touch-action: none;
 }
 
@@ -47,8 +46,6 @@ body,
   border-radius: 14px;
   background: var(--panel-bg);
   border: 1px solid var(--panel-border);
-  backdrop-filter: blur(16px) saturate(1.05);
-  -webkit-backdrop-filter: blur(16px) saturate(1.05);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
   touch-action: none;
 }
@@ -56,10 +53,9 @@ body,
 .head {
   position: relative;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 18px;
-  margin-bottom: 3px;
+  align-items: stretch;
+  height: 19px;
+  margin-bottom: 2px;
 }
 
 .corner {
@@ -90,17 +86,13 @@ body,
 }
 
 .grip {
-  height: 14px;
+  flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 3px;
   opacity: 0.3;
-  cursor: grab;
-}
-
-.grip:active {
-  cursor: grabbing;
+  cursor: default;
 }
 
 .grip i {
@@ -223,6 +215,62 @@ input[type='range']::-moz-range-thumb {
   background: var(--accent);
 }
 
+input[type='range']::-moz-range-thumb {
+  width: 9px;
+  height: 9px;
+  border: none;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.row-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ink-dim);
+  font: inherit;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+
+.row-toggle:hover {
+  color: var(--ink);
+}
+
+.switch {
+  position: relative;
+  width: 26px;
+  height: 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  transition: background 0.18s ease;
+}
+
+.switch i {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--ink);
+  transition: transform 0.18s ease, background 0.18s ease;
+}
+
+.switch.on {
+  background: var(--accent);
+}
+
+.switch.on i {
+  transform: translateX(12px);
+  background: #1b1712;
+}
+
 .actions {
   display: flex;
   gap: 6px;
@@ -270,9 +318,7 @@ input[type='range']::-moz-range-thumb {
   place-items: center;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(10, 8, 6, 0.55);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: rgba(10, 8, 6, 0.78);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(0, 0, 0, 0.18);
   color: var(--ink);
   opacity: 0.55;

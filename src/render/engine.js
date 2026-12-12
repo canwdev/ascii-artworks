@@ -9,6 +9,7 @@ import { makeSprites } from './sprites.js'
 import { makeAsciiPass } from './ascii.js'
 import { createEntities } from './entities.js'
 import { SEASONS, LIGHTS, cloneSeasonLight, interpolatePalette, gradientStops } from '../state/palette.js'
+import { LIGHT_HOURS, clockHour } from '../state/auto.js'
 
 const FONT_STACK = '"JetBrains Mono", "Fira Code", "SF Mono", "Cascadia Code", Consolas, monospace'
 
@@ -45,6 +46,10 @@ export class AnemoiEngine {
     this.waveAmp = 1.1
     this.fontSize = 14
     this.paused = false
+    this.showTurbine = true
+    this.celestial = 'auto'
+    this.lightAuto = true
+    this.hour = clockHour()
     this.time = 0
     this.dpr = 1
     this.frame = 0
@@ -247,6 +252,19 @@ export class AnemoiEngine {
     if (!paused) this.lastTs = 0
   }
 
+  setShowTurbine(on) {
+    this.showTurbine = !!on
+  }
+
+  setCelestial(mode) {
+    this.celestial = mode || 'auto'
+  }
+
+  setLightAuto(on) {
+    this.lightAuto = !!on
+    this.hour = on ? clockHour() : (LIGHT_HOURS[this.lightKey] ?? this.hour)
+  }
+
   pointerMove(nx, ny) {
     if (this.pointer.x >= 0) {
       this.pointer.vx = nx - this.pointer.x
@@ -313,7 +331,11 @@ export class AnemoiEngine {
   }
 
   tick(dt) {
-    if (!this.paused) this.time += dt
+    if (!this.paused) {
+      this.time += dt
+      // 手动光影用该光位的代表时刻，自动模式跟真实时间走
+      this.hour = this.lightAuto ? clockHour() : (LIGHT_HOURS[this.lightKey] ?? 12)
+    }
     const step = this.paused ? 0 : dt
 
     if (this.transition < 1) {
@@ -363,6 +385,9 @@ export class AnemoiEngine {
       atlasIndex: this.glyphIndex,
       time: this.time,
       windSpeed: this.windSpeed,
+      celestial: this.celestial,
+      lightKey: this.lightKey,
+      hour: this.hour,
       cellW: this.cellW,
       cellH: this.cellH,
       w: this.cssW,
@@ -371,7 +396,8 @@ export class AnemoiEngine {
     }
 
     this.backList.length = 0
-    this.entities.collectTurbine(ctx, this.backList)
+    this.entities.collectCelestial(ctx, this.backList)
+    if (this.showTurbine) this.entities.collectTurbine(ctx, this.backList)
     this.frontList.length = 0
     this.entities.collectFront(ctx, this.frontList)
 

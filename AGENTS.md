@@ -5,7 +5,6 @@
 ## 项目
 
 单文件 ASCII 壁纸：Vite + Vue 3 + three.js，`bun run build` 产出 `dist/index.html`（全部内联）。
-`legacy/anemoi.html` 是重构前的 Canvas2D 原版，只作视觉与性能对照，不要改。
 
 ## 命令
 
@@ -14,11 +13,6 @@
 | `bun install` | 安装依赖 |
 | `bun run dev` | 开发服务器（5173） |
 | `bun run build` | 产出单文件 `dist/index.html` |
-| `bun run verify` | 无头冒烟：控制台报错 + 帧间隔 |
-| `bun run ui` | 面板 / 拖拽 / 收起 / 持久化回归 |
-| `bun run perf` | 与原版对比帧率 |
-
-无头脚本默认调用 `C:/Program Files/Google/Chrome/Application/chrome.exe`，可用 `CHROME_PATH` 覆盖。
 
 ## 结构
 

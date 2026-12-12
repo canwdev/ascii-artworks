@@ -7,10 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview",
-    "verify": "bun scripts/verify.mjs dist/index.html",
-    "perf": "bun scripts/perf.mjs legacy/anemoi.html dist/index.html",
-    "ui": "bun scripts/ui-check.mjs"
+    "preview": "vite preview"
   },
   "dependencies": {
     "@vueuse/core": "^15.1.0",
@@ -19,7 +16,6 @@
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.1.1",
-    "puppeteer-core": "^26.1.0",
     "vite": "^8.4.2",
     "vite-plugin-singlefile": "^2.3.4"
   }

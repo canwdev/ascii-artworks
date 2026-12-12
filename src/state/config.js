@@ -14,6 +14,8 @@ export const DEFAULT_SETTINGS = {
   fontSize: 14,
   paused: false,
   hidden: false,
+  showTurbine: true,
+  celestial: 'auto', // auto | sun | moon | off
   panelPos: null, // { x, y } 像素；null 表示默认位置（底部居中）
   fabPos: null, // { x, y } 像素；null 表示贴右边、距底部 20%
 }

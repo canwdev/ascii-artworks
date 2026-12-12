@@ -3,8 +3,18 @@
 // 现在只把「哪一格、画哪个字形、什么颜色」摊平成实例数据，一次上传。
 
 import { CONSTELLATIONS, mixColor, gradientAt, clamp } from '../state/palette.js'
+import { isDayLight } from '../state/auto.js'
 
 const STROKE_BIN = Math.PI / 8
+const SYNODIC_DAYS = 29.530588853
+const NEW_MOON_MS = Date.UTC(2000, 0, 6, 18, 24)
+const DAY_MS = 86_400_000
+
+// 0 = 新月，0.5 = 满月；按真实日期算，不需要额外状态
+function moonPhase(date = new Date()) {
+  const p = ((date.getTime() - NEW_MOON_MS) / DAY_MS / SYNODIC_DAYS) % 1
+  return p < 0 ? p + 1 : p
+}
 
 export function strokeBinForAngle(angleDown) {
   // angleDown: 屏幕坐标（y 向下）里的叶片角度；图集按 y 向上建立
@@ -157,6 +167,59 @@ export function createEntities() {
 
   function push(out, col, row, glyph, color, glow) {
     out.push(col, row, glyph, color[0] / 255, color[1] / 255, color[2] / 255, glow)
+  }
+
+  // 太阳 / 月亮：画在风机之前（叶片压在它上面），按当前时刻落在天空弧线上
+  function collectCelestial(ctx, out) {
+    const { celestial, lightKey, hour, grid, cellW, cellH, w, h, palette, stops, atlasIndex } = ctx
+    if (!celestial || celestial === 'off') return
+
+    const isSun = celestial === 'sun' || (celestial === 'auto' && isDayLight(lightKey))
+    // 白天 6:00 起、夜里 18:00 起各自走一条从左到右的弧线
+    const rawT = isSun ? (hour - 6) / 12 : ((((hour - 18) % 24) + 24) % 24) / 12
+    const t = clamp(rawT, 0, 1)
+
+    const cx = (0.1 + 0.8 * t) * grid.cols
+    const cy = (0.07 + (1 - Math.sin(Math.PI * t)) * 0.24) * grid.rows
+    const radiusPx = Math.max(16, Math.min(w, h) * 0.042)
+    const rx = Math.max(1.2, radiusPx / cellW)
+    const ry = Math.max(1, radiusPx / cellH)
+
+    const colA = Math.max(0, Math.floor(cx - rx))
+    const colB = Math.min(grid.cols - 1, Math.ceil(cx + rx))
+    const rowA = Math.max(0, Math.floor(cy - ry))
+    const rowB = Math.min(grid.rows - 1, Math.ceil(cy + ry))
+
+    const phase = moonPhase()
+    const terminator = Math.cos(phase * Math.PI * 2)
+    const waxing = phase <= 0.5
+
+    for (let row = rowA; row <= rowB; row++) {
+      for (let col = colA; col <= colB; col++) {
+        const u = (col + 0.5 - cx) / rx
+        const v = (row + 0.5 - cy) / ry
+        const d = Math.hypot(u, v)
+        if (d > 1) continue
+
+        if (isSun) {
+          const ch = d < 0.36 ? '@' : d < 0.64 ? '#' : d < 0.86 ? '*' : '+'
+          const tint = mixColor(palette.celestialGlow, palette.celestialColor, 0.3 + (1 - d) * 0.7)
+          push(out, col, row, atlasIndex[ch], tint, 1)
+          continue
+        }
+
+        if (waxing ? u > terminator : u < -terminator) {
+          const ch = d < 0.3 ? '@' : d < 0.62 ? '#' : d < 0.88 ? '*' : '+'
+          const tint = mixColor(palette.celestialGlow, palette.celestialColor, 0.28 + (1 - d) * 0.72)
+          push(out, col, row, atlasIndex[ch], tint, 1)
+        } else {
+          // 暗面：只留一层极淡的轮廓，新月时也能看出位置
+          const ch = d < 0.78 ? '.' : '·'
+          const tint = mixColor(gradientAt(stops, (row + 0.5) / grid.rows), palette.celestialColor, 0.2)
+          push(out, col, row, atlasIndex[ch], tint, 0)
+        }
+      }
+    }
   }
 
   // 风机画在麦田之前（麦子会挡住塔基），所以单独一趟
@@ -322,6 +385,7 @@ export function createEntities() {
     update,
     addRipple,
     spawnDisturbed,
+    collectCelestial,
     collectTurbine,
     collectFront,
     ripples,

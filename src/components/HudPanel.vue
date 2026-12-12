@@ -2,7 +2,7 @@
 // 面板脚本：拖拽 + 节流 resize 自适应
 import { nextTick, onMounted, ref } from 'vue'
 import { useDraggable, useEventListener, useThrottleFn } from '@vueuse/core'
-import { settings } from '../state/config.js'
+import { settings, DEFAULT_SETTINGS } from '../state/config.js'
 import { SEASONS, LIGHTS, SEASON_KEYS, LIGHT_KEYS } from '../state/palette.js'
 
 const props = defineProps({
@@ -17,6 +17,7 @@ const REPO_URL = 'https://github.com/canwdev/ascii-artworks'
 const panelEl = ref(null)
 const gripEl = ref(null)
 
+// 只有顶部握柄可拖：不含面板上内边距，也不含右上角 X
 const { x, y, style } = useDraggable(panelEl, {
   handle: gripEl,
   preventDefault: true,
@@ -38,6 +39,12 @@ function clampPosition() {
 function commit() {
   clampPosition()
   settings.value.panelPos = { x: Math.round(x.value), y: Math.round(y.value) }
+}
+
+// 恢复默认设置，但保留面板 / 贴边图标的位置
+function resetSettings() {
+  const { panelPos, fabPos } = settings.value
+  settings.value = { ...DEFAULT_SETTINGS, panelPos, fabPos }
 }
 
 // resize 时把面板收回视口；节流 120ms，避免拖动窗口时每帧重排
@@ -67,7 +74,13 @@ onMounted(async () => {
   <div ref="panelEl" class="panel" :style="style">
     <div class="head">
       <div ref="gripEl" class="grip" title="拖动面板"><i></i><i></i><i></i></div>
-      <button class="corner" type="button" title="收起面板" aria-label="收起面板" @click="emit('hide')">
+      <button
+        class="corner"
+        type="button"
+        title="收起面板"
+        aria-label="收起面板"
+        @click="emit('hide')"
+      >
         <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M3.4 3.4 8.6 8.6M8.6 3.4 3.4 8.6" />
         </svg>
@@ -94,6 +107,18 @@ onMounted(async () => {
       </span>
     </label>
 
+    <label class="field">
+      <span>天体</span>
+      <span class="pick">
+        <select v-model="settings.celestial" aria-label="天体">
+          <option value="auto">自动</option>
+          <option value="sun">太阳</option>
+          <option value="moon">月亮</option>
+          <option value="off">关闭</option>
+        </select>
+      </span>
+    </label>
+
     <div class="sep"></div>
 
     <label class="slider">
@@ -111,6 +136,19 @@ onMounted(async () => {
 
     <div class="sep"></div>
 
+    <button
+      class="row-toggle"
+      type="button"
+      role="switch"
+      :aria-checked="settings.showTurbine"
+      @click="settings.showTurbine = !settings.showTurbine"
+    >
+      <span>风车</span>
+      <span class="switch" :class="{ on: settings.showTurbine }" aria-hidden="true"><i></i></span>
+    </button>
+
+    <div class="sep"></div>
+
     <div class="actions">
       <button
         class="icon-btn"
@@ -125,6 +163,19 @@ onMounted(async () => {
         <svg v-else viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
           <rect x="3" y="2" width="2.2" height="8" rx="0.6" />
           <rect x="6.8" y="2" width="2.2" height="8" rx="0.6" />
+        </svg>
+      </button>
+
+      <button
+        class="icon-btn"
+        type="button"
+        title="恢复默认设置"
+        aria-label="恢复默认设置"
+        @click="resetSettings"
+      >
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M13.2 8a5.2 5.2 0 1 1-1.52-3.68" />
+          <path d="M13.6 2v3.5H10.1" />
         </svg>
       </button>
 
