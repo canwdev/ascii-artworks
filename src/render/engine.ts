@@ -23,9 +23,11 @@ import {
   gradientStops,
   lightAt,
   mixColor,
+  lerp,
 } from '../state/palette'
 import type { Palette, RGB, Season, SeasonKey } from '../state/palette'
 import { clockHour } from '../state/auto'
+import { GOLDEN_MINOR } from './framing'
 import type { CelestialMode, LightSetting } from '../state/config'
 import type { GlyphIndex, Grid, RenderCtx } from './types'
 
@@ -67,7 +69,7 @@ function makeUniforms(atlas: Atlas) {
     uStops: { value: Array.from({ length: 8 }, () => new THREE.Vector3()) },
     uHorizonGlow: { value: new THREE.Vector3(1, 1, 1) },
     uGlowStrength: { value: 0 },
-    uGlowY: { value: 0.4 },
+    uGlowY: { value: GOLDEN_MINOR },
     // 天体：xy 归一化位置，z 柔光强度；再带一个光色与一个整体曝光
     uCelestial: { value: new THREE.Vector3(0.5, 0.2, 0) },
     uCelestialTint: { value: new THREE.Vector3(1, 0.94, 0.8) },
@@ -91,6 +93,8 @@ function makeUniforms(atlas: Atlas) {
     uStalks: { value: new Float32Array(4) },
     uStalkCount: { value: 4 },
     uStrokeBase: { value: atlas.strokeBase },
+    // 暗角：x = 强度，y = 衰减指数，z = 范围。随时刻连续变化
+    uVignette: { value: new THREE.Vector3(0.14, 1.6, 2.4) },
   }
 }
 
@@ -150,6 +154,8 @@ export class AnemoiEngine {
   private _prevSeason: SeasonKey
   private _seasonT: number
   private _pushedExposure: number
+  // 面板配色的去重 key：调色板每帧都会重算，色值没变就不碰 DOM
+  private _themeKey: string
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
@@ -211,6 +217,7 @@ export class AnemoiEngine {
     this._prevSeason = this.seasonKey
     this._seasonT = 1
     this._pushedExposure = -1
+    this._themeKey = ''
 
     this.pointer = { x: -1, y: -1, vx: 0, active: false }
     this.exposure = 1
@@ -249,7 +256,8 @@ export class AnemoiEngine {
     const cellPxH = Math.max(9, Math.round(cssCellH * this.dpr))
     const cols = Math.max(1, Math.ceil(buf0.x / cellPxW))
     const rows = Math.max(1, Math.ceil(buf0.y / cellPxH))
-    const horizonRow = Math.floor(rows * 0.4)
+    // 地平线落在黄金分割线上：天空 38.2% / 田地 61.8%
+    const horizonRow = Math.round(rows * GOLDEN_MINOR)
 
     this.cellW = cellPxW / this.dpr
     this.cellH = cellPxH / this.dpr
@@ -361,6 +369,34 @@ export class AnemoiEngine {
 
     const scan = p.lightBoost > 0.45 ? 0.97 : p.lightBoost > 0 ? 0.95 : 0.86
     this.ascii.uniforms.uScan.value = scan
+
+    // 暗角跟着时刻走：星夜把四角压暗、范围也更宽，白天只留一点呼吸感，
+    // 黄昏 / 黎明用同一个 dayT 连续过渡，不会硬切
+    const nightT = 1 - p.dayT
+    this.U.uVignette.value.set(lerp(0.07, 0.3, nightT), lerp(2.0, 1.5, nightT), lerp(2.2, 3.0, nightT))
+
+    this.syncThemeVars()
+  }
+
+  /**
+   * 面板背景跟当前主题色走：取天空上 / 中 / 地平线三处的颜色压到深底上，
+   * 拼成一条竖向渐变（顶部天色 → 底部地平线光），季节与光位都体现在里面。
+   * 混色比例压得比较低，奶油色文字在任何天色下都还够对比。
+   */
+  syncThemeVars() {
+    const p = this.palette
+    const top = panelShade(p.skyTop, 0.4)
+    const mid = panelShade(p.skyMid, 0.34)
+    const bot = panelShade(p.horizonGlow, 0.3)
+    const key = `${top}|${mid}|${bot}`
+    if (key === this._themeKey) return
+    this._themeKey = key
+    const root = document.documentElement.style
+    root.setProperty('--panel-top', top)
+    root.setProperty('--panel-mid', mid)
+    root.setProperty('--panel-bot', bot)
+    // 下拉列表 / 开关圆点这类必须不透明的背景，取同色系的实色
+    root.setProperty('--panel-solid', panelShade(p.horizonGlow, 0.34, 1))
   }
 
   /* ---------------- 天体打光 ---------------- */
@@ -439,6 +475,11 @@ export class AnemoiEngine {
     if (fontSize === this.fontSize) return
     this.fontSize = fontSize
     this.resize()
+  }
+
+  /** 镜头畸变：0 = 不变；>0 凸（桶形），<0 凹（枕形），四角往中间收 / 往两边撑 */
+  setLens(v: number) {
+    this.ascii.uniforms.uLens.value = Math.max(-0.6, Math.min(0.6, v))
   }
 
   setPaused(paused: boolean) {
@@ -603,6 +644,14 @@ export class AnemoiEngine {
     r.setRenderTarget(null)
     r.render(this.ascii.scene, this.ascii.camera)
   }
+}
+
+// 面板的深底色：主题色按 k 混进来（k 越大越像天色），a 是不透明度
+const PANEL_BASE: RGB = [14, 12, 10]
+
+function panelShade(color: RGB, k: number, a = 0.9): string {
+  const [r, g, b] = mixColor(PANEL_BASE, color, k)
+  return `rgba(${r}, ${g}, ${b}, ${a})`
 }
 
 function isSeasonKey(key: string): key is SeasonKey {

@@ -37,6 +37,11 @@ const calmWind = computed(() => Math.abs(settings.value.windSpeed) < 0.05)
 // 负值 = 向左吹（西风），正值 = 向右吹（东风）
 const windLabel = computed(() => (calmWind.value ? '无风' : settings.value.windSpeed < 0 ? '西风' : '东风'))
 
+// 畸变滑块：左凹右凸，中间是平的
+const lensLabel = computed(() =>
+  Math.abs(settings.value.lens) < 0.005 ? '畸变' : settings.value.lens > 0 ? '凸' : '凹',
+)
+
 const panelEl = ref<HTMLDivElement | null>(null)
 const gripEl = ref<HTMLDivElement | null>(null)
 
@@ -189,6 +194,10 @@ onMounted(async () => {
     <label class="slider">
       <span>密度</span>
       <input v-model.number="settings.fontSize" type="range" min="11" max="20" step="1" aria-label="密度" />
+    </label>
+    <label class="slider">
+      <span :title="lensLabel">{{ lensLabel }}</span>
+      <input v-model.number="settings.lens" type="range" min="-0.4" max="0.4" step="0.01" aria-label="镜头畸变（左凹右凸）" />
     </label>
 
     <div class="sep"></div>

@@ -6,6 +6,7 @@ import { CONSTELLATIONS, mixColor, gradientAt, clamp } from '../state/palette'
 import type { RGB } from '../state/palette'
 import type { CelestialMode } from '../state/config'
 import type { EntityUpdateCtx, Grid, RenderCtx } from './types'
+import { GOLDEN, GOLDEN_TINY } from './framing'
 
 const STROKE_BIN = Math.PI / 8
 const SYNODIC_DAYS = 29.530588853
@@ -318,10 +319,11 @@ export function createEntities(): Entities {
     const towerMain: RGB = isNight ? [215, 228, 245] : [255, 255, 255]
     const towerShade: RGB = isNight ? [168, 186, 212] : [232, 238, 244]
 
-    const hubCol = Math.floor(cols * 0.8)
+    // 风机：横向站在黄金分割线上（距左侧 61.8%），
+    // 轮毂高度也在黄金分割链上（距顶部 23.6%），塔基还是压在地平线下面的田里。
+    const hubCol = Math.round(cols * GOLDEN)
     const baseRow = Math.min(rows - 4, horizonRow + Math.max(4, Math.floor(rows * 0.08)))
-    const towerHeight = Math.max(8, Math.floor(rows * 0.26))
-    const hubRow = Math.max(4, baseRow - towerHeight)
+    const hubRow = Math.max(4, Math.min(baseRow - 8, Math.round(rows * GOLDEN_TINY)))
     const bladeLenPx = Math.max(cellH * 5.5, Math.min(w, h) * 0.145)
 
     const gMain = atlasIndex['|']

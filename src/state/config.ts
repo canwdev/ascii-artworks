@@ -23,6 +23,7 @@ export interface Settings {
   windSpeed: number
   waveAmp: number
   fontSize: number
+  lens: number // 镜头畸变：0 = 不变形，>0 凸（桶形）、<0 凹（枕形）
   paused: boolean
   hidden: boolean
   showTurbine: boolean
@@ -38,6 +39,7 @@ export const DEFAULT_SETTINGS: Settings = {
   windSpeed: 0.5,
   waveAmp: 1.1,
   fontSize: 14,
+  lens: 0,
   paused: false,
   hidden: false,
   showTurbine: true,

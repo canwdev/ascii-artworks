@@ -36,6 +36,7 @@ onMounted(() => {
   eng.setPaused(settings.value.paused)
   eng.setShowTurbine(settings.value.showTurbine)
   eng.setCelestial(settings.value.celestial)
+  eng.setLens(settings.value.lens)
   eng.start()
   if (!foreground.value) eng.stop()
   window.__anemoi = eng
@@ -85,6 +86,10 @@ watch(
 watch(
   () => settings.value.celestial,
   (v) => engine?.setCelestial(v),
+)
+watch(
+  () => settings.value.lens,
+  (v) => engine?.setLens(v),
 )
 </script>
 
