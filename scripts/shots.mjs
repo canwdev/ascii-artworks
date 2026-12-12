@@ -240,13 +240,12 @@ async function main() {
           cdp,
           `(() => {
             const e = window.__anemoi
-            e.setLightAuto(false)
             e.setSeason(${JSON.stringify(season)})
-            e.setLight(${JSON.stringify(light)})
+            e.setLightMode(${JSON.stringify(light)})
             return true
           })()`,
         )
-        // 换景有 1.5s 渐变，等它跑完再截
+        // 换景有过渡，等它跑完再截
         await new Promise((r) => setTimeout(r, settle))
         const res = await cdp.send('Page.captureScreenshot', { format: 'png' })
         const file = join(outDir, `${season}-${light}.png`)

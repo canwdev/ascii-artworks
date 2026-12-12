@@ -1,7 +1,7 @@
 // 渲染层共享类型：格子布局、uniform 表、以及传给 CPU 侧实体 / 着色器层的上下文。
 
 import type * as THREE from 'three'
-import type { LightKey, Palette, RGB, Season } from '../state/palette'
+import type { Palette, RGB, Season } from '../state/palette'
 import type { CelestialMode } from '../state/config'
 
 /** 格子布局：cell RT 的尺寸，row 0 在天空顶部 */
@@ -27,7 +27,6 @@ export interface RenderCtx {
   time: number
   windSpeed: number
   celestial: CelestialMode
-  lightKey: LightKey
   hour: number
   cellW: number
   cellH: number

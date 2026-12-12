@@ -4,7 +4,7 @@
 
 ## 项目
 
-单文件 ASCII 壁纸：Vite + Vue 3 + three.js + TypeScript，`bun run build`（先 `vue-tsc` 类型检查再打包）产出 `dist/index.html`（全部内联）。
+单文件 ASCII 壁纸：Vite + Vue 3 + three.js + TypeScript，`bun run build`（先 `vue-tsc` 类型检查再打包）产出 `dist/index.html`（全部内联）+ `dist/favicon.png`。
 
 ## 命令
 
@@ -13,7 +13,7 @@
 | `bun install` | 安装依赖 |
 | `bun run dev` | 开发服务器（5173） |
 | `bun run typecheck` | `vue-tsc --noEmit` 类型检查 |
-| `bun run build` | 类型检查后产出单文件 `dist/index.html` |
+| `bun run build` | 类型检查后产出 `dist/index.html`（单文件）+ `dist/favicon.png` |
 
 ## 结构
 
@@ -30,7 +30,7 @@
 
 1. **不要退回逐格 `fillText`**：ASCII 层必须是字形图集 + 全屏合成，否则主线程会重新被几千次文本绘制拖死。
 2. **格子必须是整数设备像素**（`round(cellW * dpr)`），合成用 `texelFetch`；小数格宽会让字形发虚。
-3. **单文件、无 CDN**：不引入运行时网络依赖，产物要能在 `file://` 下直接打开。
+3. **单文件、无 CDN**：不引入运行时网络依赖，产物要能在 `file://` 下直接打开。唯一例外是 `public/favicon.png`——它以独立文件随产物输出（`dist/favicon.png`），不再内联成 data URI。
 4. **设置只走 `settings`**：`anemoi.config.v2` 一个对象，由 `useStorage` 托管；不要另开 localStorage key。
 5. **可见性由 `App.vue` 控制**：`useDocumentVisibility` + `useWindowFocus` → `engine.start()/stop()`；引擎内不要再加 `visibilitychange`。
 6. **类型保持干净**：`strict` 全开，`bun run build` 先跑 `vue-tsc`；不要用 `any` / `@ts-ignore` 压错误。

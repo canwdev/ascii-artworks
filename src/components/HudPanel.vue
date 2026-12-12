@@ -3,17 +3,34 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useDraggable, useEventListener, useFullscreen, useThrottleFn } from '@vueuse/core'
 import { settings, DEFAULT_SETTINGS } from '../state/config'
-import { SEASONS, LIGHTS, SEASON_KEYS, LIGHT_KEYS } from '../state/palette'
+import { SEASONS, LIGHTS, LIGHT_HOURS, SEASON_KEYS, LIGHT_KEYS } from '../state/palette'
 import type { LightKey, SeasonKey } from '../state/palette'
+import { formatClock } from '../state/auto'
 
 const props = defineProps<{
   seasonKey: SeasonKey // 已解析（自动模式下是当月季节）
-  lightKey: LightKey // 已解析（自动模式下是当前时段）
+  autoLightKey: LightKey // 自动模式下离当前时刻最近的挡位，只用于选项文字
+  autoHour: number // 自动模式的当前时刻（0..24）
+  today: string // 当天日期 YYYY-MM-DD，显示在顶部握柄处
 }>()
 
 const emit = defineEmits<{ hide: [] }>()
 
 const REPO_URL = 'https://github.com/canwdev/ascii-artworks'
+
+// 光影只有「手动」时滑块可用：自动 / 固定挡位下只当刻度条看
+const manual = computed(() => settings.value.light === 'manual')
+// 滑块位置与左侧时刻：手动跟滑块，自动跟真实时间，固定挡位跟该挡位代表时刻
+const lightHour = computed(() => {
+  const v = settings.value.light
+  if (v === 'manual') return settings.value.hour
+  if (v === 'auto') return props.autoHour
+  return LIGHT_HOURS[v]
+})
+const clockText = computed(() => formatClock(lightHour.value))
+function onHour(e: Event) {
+  settings.value.hour = Number((e.target as HTMLInputElement).value)
+}
 
 // 风力拉到 0 = 无风：草静止、风车停转、云不飘。标签也跟着变
 const calmWind = computed(() => Math.abs(settings.value.windSpeed) < 0.05)
@@ -103,7 +120,7 @@ onMounted(async () => {
           />
         </svg>
       </a>
-      <div ref="gripEl" class="grip" title="拖动面板"><i></i><i></i><i></i></div>
+      <div ref="gripEl" class="grip" title="拖动面板">{{ props.today }}</div>
       <button
         class="corner"
         type="button"
@@ -131,10 +148,25 @@ onMounted(async () => {
       <span>光影</span>
       <span class="pick">
         <select v-model="settings.light" aria-label="光影">
-          <option value="auto">自动 · {{ LIGHTS[props.lightKey].label }}</option>
+          <option value="auto">自动 · {{ LIGHTS[props.autoLightKey].label }}</option>
+          <option value="manual">手动</option>
           <option v-for="key in LIGHT_KEYS" :key="key" :value="key">{{ LIGHTS[key].label }}</option>
         </select>
       </span>
+    </label>
+
+    <label class="slider hour">
+      <span class="clock">{{ clockText }}</span>
+      <input
+        type="range"
+        min="0"
+        max="23.98"
+        step="0.02"
+        :value="lightHour"
+        :disabled="!manual"
+        aria-label="时刻（24 小时制）"
+        @input="onHour"
+      />
     </label>
 
     <div class="sep"></div>

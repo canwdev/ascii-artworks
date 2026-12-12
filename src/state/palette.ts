@@ -89,6 +89,8 @@ export interface PaletteScalars {
   glowStrength: number
   fieldLift: number
   groundMix: number
+  /** 0 = 夜景配方、1 = 白天配方（连续）：lightBoost 过零时不会硬切 */
+  dayT: number
   isDay: boolean
 }
 
@@ -264,6 +266,15 @@ export const LIGHTS: Record<LightKey, Light> = {
 export const SEASON_KEYS: SeasonKey[] = ['spring', 'summer', 'autumn', 'winter']
 export const LIGHT_KEYS: LightKey[] = ['noon', 'midday', 'pinkdusk', 'sunset', 'night']
 
+/** 每个光位的代表时刻（24 小时制）：连续光影就按这些关键帧插值 */
+export const LIGHT_HOURS: Record<LightKey, number> = {
+  noon: 7,
+  midday: 12.5,
+  pinkdusk: 17.2,
+  sunset: 19.6,
+  night: 22.8,
+}
+
 export type Vec2 = [number, number]
 
 export interface Constellation {
@@ -298,43 +309,102 @@ export function mixColor(c1: RGB, c2: RGB, t: number): RGB {
   ]
 }
 
-export function cloneSeasonLight(seasonKey: SeasonKey, lightKey: LightKey): Palette {
+// 两个光位之间的过渡态：颜色插值、标量线性，标签取近的那一挡
+function mixLight(a: Light, b: Light, t: number): Light {
+  const m = smoothstep01(clamp(t, 0, 1))
+  return {
+    label: m < 0.5 ? a.label : b.label,
+    skyTop: mixColor(a.skyTop, b.skyTop, m),
+    skyMid: mixColor(a.skyMid, b.skyMid, m),
+    skyHorizon: mixColor(a.skyHorizon, b.skyHorizon, m),
+    celestialColor: mixColor(a.celestialColor, b.celestialColor, m),
+    celestialGlow: mixColor(a.celestialGlow, b.celestialGlow, m),
+    cloudColor: mixColor(a.cloudColor, b.cloudColor, m),
+    glowColor: mixColor(a.glowColor, b.glowColor, m),
+    starAlpha: lerp(a.starAlpha, b.starAlpha, m),
+    lightBoost: lerp(a.lightBoost, b.lightBoost, m),
+    shadowGlow: lerp(a.shadowGlow, b.shadowGlow, m),
+    glowStrength: lerp(a.glowStrength, b.glowStrength, m),
+    fieldLift: lerp(a.fieldLift, b.fieldLift, m),
+  }
+}
+
+// 关键帧排成一圈，星夜之后接次晨的清晨
+const LIGHT_CYCLE = LIGHT_KEYS.map((key) => ({ key, hour: LIGHT_HOURS[key] }))
+
+/**
+ * 任意时刻的光位：在相邻两个关键帧之间插值。
+ * 光影因此不再只有五挡，自动模式可以直接按真实时间连续变化。
+ */
+export function lightAt(hour: number): Light {
+  const h = ((hour % 24) + 24) % 24
+  const n = LIGHT_CYCLE.length
+  let i = n - 1 // 默认落在「星夜 → 次日清晨」这段跨午夜的关键帧
+  for (let k = 0; k < n - 1; k++) {
+    if (h >= LIGHT_CYCLE[k].hour && h < LIGHT_CYCLE[k + 1].hour) {
+      i = k
+      break
+    }
+  }
+  const a = LIGHT_CYCLE[i]
+  const b = LIGHT_CYCLE[(i + 1) % n]
+  // 最后一段跨过 24:00，把终点时刻挪到次日
+  const bHour = i + 1 < n ? b.hour : b.hour + 24
+  const hh = h < a.hour ? h + 24 : h
+  const span = bHour - a.hour
+  return mixLight(LIGHTS[a.key], LIGHTS[b.key], span > 0 ? (hh - a.hour) / span : 0)
+}
+
+export function cloneSeasonLight(seasonKey: SeasonKey, light: Light): Palette {
   const s = SEASONS[seasonKey]
-  const l = LIGHTS[lightKey]
+  const l = light
   const isDay = l.lightBoost > 0
+  // 昼夜不是开关：lightBoost 过零前后用一条连续的 dayT 把昼 / 夜两套配方混起来，
+  // 黄昏与黎明才是丝滑的过渡，而不是某一帧“啪”地换一张图
+  const dayT = smoothstep01(clamp((l.lightBoost + 0.05) / 0.2, 0, 1))
+  const nightT = 1 - dayT
   // 季节色偏只往地平线附近加重：顶部保持该光位的本色，越靠地平线越有季节味
   const k = s.skyMix
-  const tintTop = (isDay ? 0.08 : 0.05) * k
-  const tintMid = (isDay ? 0.14 : 0.09) * k
-  const tintHor = (isDay ? 0.18 : 0.12) * k
+  const tintTop = lerp(0.05, 0.08, dayT) * k
+  const tintMid = lerp(0.09, 0.14, dayT) * k
+  const tintHor = lerp(0.12, 0.18, dayT) * k
   const skyTop = mixColor(l.skyTop, s.skyTint, tintTop)
   const skyMid = mixColor(l.skyMid, s.skyTint, tintMid)
   const skyHorizon = mixColor(l.skyHorizon, s.skyTint, tintHor)
   // 受光的麦色：把季节本色往「被日落/正午光染过的穗色」上提
-  const litWheat: RGB = isDay ? mixColor(s.wheatCrest, [255, 243, 206], 0.45) : s.wheatCrest
-  const boostAmt = isDay ? l.lightBoost * 0.4 : 1
+  const litWheat: RGB = mixColor(s.wheatCrest, [255, 243, 206], 0.45 * dayT)
+  // 白天的额外提亮；夜里 lightBoost 为负，这里必须是 0（否则两套配方混合的分界处会跳一下）
+  const boostAmt = Math.max(0, l.lightBoost) * 0.4
   return {
     skyTop,
     skyMid,
     skyHorizon,
     celestialColor: cloneRGB(l.celestialColor),
     celestialGlow: cloneRGB(l.celestialGlow),
-    cloudColor: mixColor(l.cloudColor, s.skyTint, isDay ? 0.05 : 0.03),
+    cloudColor: mixColor(l.cloudColor, s.skyTint, lerp(0.03, 0.05, dayT)),
     horizonGlow: mixColor(skyHorizon, l.glowColor, 0.6),
-    hillColor: mixColor(s.hillColor, skyHorizon, isDay ? 0.16 : 0.12),
+    hillColor: mixColor(s.hillColor, skyHorizon, lerp(0.12, 0.16, dayT)),
     // 阴影只往麦色靠一点点：拉大明暗差，近处的田才有纵深
-    wheatShadow: isDay
-      ? mixColor(s.wheatShadow, mixColor(s.wheatBase, litWheat, 0.4), 0.24)
-      : mixColor(s.wheatShadow, s.nightTint, s.nightMix * 0.85),
-    wheatBase: isDay
-      ? mixColor(mixColor(s.wheatBase, litWheat, l.fieldLift), [255, 246, 220], boostAmt)
-      : mixColor(mixColor(s.wheatBase, s.nightTint, s.nightMix), l.celestialColor, 0.04),
-    wheatCrest: isDay
-      ? mixColor(s.wheatCrest, [255, 252, 238], 0.14)
-      : mixColor(mixColor(s.wheatCrest, s.nightTint, 0.24), l.celestialColor, 0.14),
-    wheatLight: isDay
-      ? mixColor(mixColor(s.wheatCrest, [255, 238, 176], 0.6), l.celestialGlow, 0.25)
-      : mixColor(mixColor(l.celestialColor, s.nightTint, 0.35), [190, 210, 235], 0.4),
+    wheatShadow: mixColor(
+      mixColor(s.wheatShadow, mixColor(s.wheatBase, litWheat, 0.4), 0.24),
+      mixColor(s.wheatShadow, s.nightTint, s.nightMix * 0.85),
+      nightT,
+    ),
+    wheatBase: mixColor(
+      mixColor(mixColor(s.wheatBase, litWheat, l.fieldLift), [255, 246, 220], boostAmt),
+      mixColor(mixColor(s.wheatBase, s.nightTint, s.nightMix), l.celestialColor, 0.04),
+      nightT,
+    ),
+    wheatCrest: mixColor(
+      mixColor(s.wheatCrest, [255, 252, 238], 0.14),
+      mixColor(mixColor(s.wheatCrest, s.nightTint, 0.24), l.celestialColor, 0.14),
+      nightT,
+    ),
+    wheatLight: mixColor(
+      mixColor(mixColor(s.wheatCrest, [255, 238, 176], 0.6), l.celestialGlow, 0.25),
+      mixColor(mixColor(l.celestialColor, s.nightTint, 0.35), [190, 210, 235], 0.4),
+      nightT,
+    ),
     moteColor: cloneRGB(s.moteColor),
     weatherColor: cloneRGB(s.weatherColor),
     sparsity: s.sparsity,
@@ -345,8 +415,9 @@ export function cloneSeasonLight(seasonKey: SeasonKey, lightKey: LightKey): Pale
     starAlpha: l.starAlpha,
     shadowGlow: l.shadowGlow,
     glowStrength: l.glowStrength,
-    fieldLift: isDay ? l.fieldLift : 0,
+    fieldLift: l.fieldLift * dayT,
     groundMix: s.groundMix,
+    dayT,
     isDay,
   }
 }
@@ -357,7 +428,7 @@ const COLOR_KEYS = [
 ] as const satisfies readonly (keyof ColorPalette)[]
 
 const SCALAR_KEYS = [
-  'sparsity', 'windMul', 'ampMul', 'stiffness', 'lightBoost', 'starAlpha', 'shadowGlow', 'glowStrength', 'fieldLift', 'groundMix',
+  'sparsity', 'windMul', 'ampMul', 'stiffness', 'lightBoost', 'starAlpha', 'shadowGlow', 'glowStrength', 'fieldLift', 'groundMix', 'dayT',
 ] as const
 
 export function interpolatePalette(fromP: Palette, toP: Palette, rawT: number): Palette {
@@ -374,7 +445,7 @@ export function interpolatePalette(fromP: Palette, toP: Palette, rawT: number): 
 export const STOPS: number[] = [0.0, 0.13, 0.26, 0.34, 0.395, 0.415, 0.63, 1.0]
 
 export function gradientStops(p: Palette): RGB[] {
-  const isDay = p.lightBoost > 0
+  const d = clamp(p.dayT, 0, 1)
   const sky0 = p.skyTop
   const sky1 = mixColor(p.skyTop, p.skyMid, 0.55)
   const sky2 = p.skyMid
@@ -383,14 +454,16 @@ export function gradientStops(p: Palette): RGB[] {
   // 地平线亮带：天空色往辉光色上提，不再直接把麦色混进天空（那样会出脏绿带）
   const horBlend = mixColor(p.skyHorizon, p.horizonGlow, 0.35)
   // 地平线以下是「麦田背后的底色」：远处受光、被雾光冲淡，往近处一路压进阴影
-  const litField = isDay ? mixColor(p.wheatBase, p.wheatCrest, 0.22) : mixColor(p.wheatBase, p.skyMid, 0.4)
-  const lift = isDay ? clamp(p.fieldLift, 0, 0.6) : 0
+  const litField = mixColor(
+    mixColor(p.wheatBase, p.skyMid, 0.4),
+    mixColor(p.wheatBase, p.wheatCrest, 0.22),
+    d,
+  )
+  const lift = clamp(p.fieldLift, 0, 0.6)
   const gm = clamp(p.groundMix, 0, 1)
-  const farRaw = mixColor(litField, horBlend, isDay ? 0.2 : 0.55)
-  const midRaw = isDay
-    ? mixColor(p.wheatShadow, p.wheatBase, clamp(gm + 0.44, 0, 1))
-    : mixColor(p.wheatShadow, p.wheatBase, 0.34)
-  const botRaw = isDay ? mixColor(p.wheatShadow, p.wheatBase, gm) : mixColor(p.wheatShadow, p.wheatBase, 0.12)
+  const farRaw = mixColor(litField, horBlend, lerp(0.55, 0.2, d))
+  const midRaw = mixColor(p.wheatShadow, p.wheatBase, lerp(0.34, clamp(gm + 0.44, 0, 1), d))
+  const botRaw = mixColor(p.wheatShadow, p.wheatBase, lerp(0.12, gm, d))
   const fieldFar = mixColor(farRaw, p.wheatCrest, lift * 0.25)
   const fieldMid = mixColor(midRaw, p.wheatCrest, lift * 0.4)
   // 近景只沾一点余光：黄金时刻亮的是远处的田，脚下还是暗的

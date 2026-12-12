@@ -1,5 +1,5 @@
 // 「自动」模式：按当前日期与时刻挑季节 / 光影。
-// 由 App 里的 useNow(30s) 驱动，跨过整点会自己切过去（带 1.5s 渐变）。
+// 由 App 里的 useNow(30s) 驱动，时刻是连续的，光影颜色由 lightAt(hour) 一路渐变过去。
 
 import type { LightKey, SeasonKey } from './palette'
 
@@ -11,6 +11,7 @@ export function autoSeasonKey(date: Date = new Date()): SeasonKey {
   return 'winter'
 }
 
+// 只用来给面板上的「自动 · xx」挑一个最接近的挡位名字
 export function autoLightKey(date: Date = new Date()): LightKey {
   const h = date.getHours()
   if (h >= 5 && h < 9) return 'noon' // 清晨
@@ -20,22 +21,24 @@ export function autoLightKey(date: Date = new Date()): LightKey {
   return 'night' // 星夜
 }
 
-// 手动选光影时，天体用它代表的时刻来定位（自动模式直接用真实时间）
-export const LIGHT_HOURS: Record<LightKey, number> = {
-  noon: 7,
-  midday: 12.5,
-  pinkdusk: 17.2,
-  sunset: 19.6,
-  night: 22.8,
-}
-
-const DAY_LIGHTS = new Set<LightKey>(['noon', 'midday', 'pinkdusk', 'sunset'])
-
-export function isDayLight(lightKey: LightKey): boolean {
-  return DAY_LIGHTS.has(lightKey)
-}
-
 // 真实时间的「小时 + 分钟」，用于太阳 / 月亮在天空弧线上的位置
 export function clockHour(date: Date = new Date()): number {
   return date.getHours() + date.getMinutes() / 60
+}
+
+/** 本地日期 → 「YYYY-MM-DD」 */
+export function formatDate(date: Date = new Date()): string {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+/** 0..24 的小数时刻 → 「07:30」 */
+export function formatClock(hour: number): string {
+  // 先化成分钟再拆，避免 0.8 * 60 = 47.999… 这种浮点误差把 22:48 显示成 22:47
+  const total = ((Math.round(hour * 60) % 1440) + 1440) % 1440
+  const hh = Math.floor(total / 60)
+  const mm = total % 60
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`
 }

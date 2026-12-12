@@ -17,15 +17,16 @@ import type { Entities } from './entities'
 import {
   SEASONS,
   SEASON_KEYS,
-  LIGHT_KEYS,
+  LIGHT_HOURS,
   cloneSeasonLight,
   interpolatePalette,
   gradientStops,
+  lightAt,
   mixColor,
 } from '../state/palette'
-import type { LightKey, Palette, RGB, Season, SeasonKey } from '../state/palette'
-import { LIGHT_HOURS, clockHour } from '../state/auto'
-import type { CelestialMode } from '../state/config'
+import type { Palette, RGB, Season, SeasonKey } from '../state/palette'
+import { clockHour } from '../state/auto'
+import type { CelestialMode, LightSetting } from '../state/config'
 import type { GlyphIndex, Grid, RenderCtx } from './types'
 
 declare global {
@@ -110,16 +111,16 @@ export class AnemoiEngine {
   cellRT: THREE.WebGLRenderTarget
 
   seasonKey: SeasonKey
-  lightKey: LightKey
+  lightMode: LightSetting
   season: Season
   celestial: CelestialMode
-  lightAuto: boolean
+  manualHour: number
   windSpeed: number
   waveAmp: number
   fontSize: number
   paused: boolean
   showTurbine: boolean
-  hour: number
+  hour: number // 实际渲染用的时刻：切挡位时会自己滑过去
   time: number
   dpr: number
   frame: number
@@ -127,9 +128,6 @@ export class AnemoiEngine {
   glyphIndex: GlyphIndex
 
   palette: Palette
-  fromPalette: Palette
-  targetPalette: Palette
-  transition: number
   stops: RGB[]
 
   cellW: number
@@ -140,13 +138,18 @@ export class AnemoiEngine {
   pointer: { x: number; y: number; vx: number; active: boolean }
   exposure: number
   glowAmt: number
-  private _appliedExposure: number
   lastTs: number
   rafId: number
   backList: number[]
   frontList: number[]
   private _atlasKey: string
   private _cleanup: () => void
+  // 光影：时刻自己缓动，调色板由时刻算出来；换季另有一套淡入
+  private _targetHour: number
+  private _paletteHour: number
+  private _prevSeason: SeasonKey
+  private _seasonT: number
+  private _pushedExposure: number
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
@@ -164,15 +167,15 @@ export class AnemoiEngine {
     this.entities = createEntities()
 
     this.seasonKey = 'autumn'
-    this.lightKey = 'pinkdusk'
+    this.lightMode = 'auto'
+    this.manualHour = 17.2
     this.season = SEASONS[this.seasonKey]
-    this.windSpeed = 1.0
+    this.windSpeed = 0.5
     this.waveAmp = 1.1
     this.fontSize = 14
     this.paused = false
     this.showTurbine = true
     this.celestial = 'auto'
-    this.lightAuto = true
     this.hour = clockHour()
     this.time = 0
     this.dpr = 1
@@ -201,16 +204,17 @@ export class AnemoiEngine {
     })
     this.ascii.setSource(this.cellRT.texture)
 
-    this.palette = cloneSeasonLight(this.seasonKey, this.lightKey)
-    this.fromPalette = this.palette
-    this.targetPalette = this.palette
-    this.transition = 1
+    this.palette = cloneSeasonLight(this.seasonKey, lightAt(this.hour))
     this.stops = gradientStops(this.palette)
+    this._targetHour = this.hour
+    this._paletteHour = this.hour
+    this._prevSeason = this.seasonKey
+    this._seasonT = 1
+    this._pushedExposure = -1
 
     this.pointer = { x: -1, y: -1, vx: 0, active: false }
     this.exposure = 1
     this.glowAmt = 0
-    this._appliedExposure = 1
     this.lastTs = 0
     this.rafId = 0
     this.backList = []
@@ -283,22 +287,22 @@ export class AnemoiEngine {
 
   setSeason(key: string) {
     if (!isSeasonKey(key) || key === this.seasonKey) return
+    // 从当下这张调色板淡入新季节，而不是直接换掉
+    this._prevSeason = this.seasonKey
+    this._seasonT = 0
     this.seasonKey = key
     this.season = SEASONS[key]
-    this.startTransition()
     this.applyGlyphs()
   }
 
-  setLight(key: string) {
-    if (!isLightKey(key) || key === this.lightKey) return
-    this.lightKey = key
-    this.startTransition()
+  /** 光影模式：auto 跟真实时间、manual 跟滑块、其余是固定挡位 */
+  setLightMode(mode: LightSetting) {
+    this.lightMode = mode
   }
 
-  startTransition() {
-    this.fromPalette = interpolatePalette(this.fromPalette, this.targetPalette, this.transition)
-    this.targetPalette = cloneSeasonLight(this.seasonKey, this.lightKey)
-    this.transition = 0
+  /** 手动模式下的时刻（0..24 小数） */
+  setHour(hour: number) {
+    this.manualHour = Math.min(24, Math.max(0, hour))
   }
 
   applyGlyphs() {
@@ -321,7 +325,6 @@ export class AnemoiEngine {
     const raw = this.palette
     // 天体高度带动的曝光：只调制「受光量」，不改色相
     const lift = this.exposure
-    this._appliedExposure = lift
     const p: Palette =
       Math.abs(lift - 1) < 0.0005
         ? raw
@@ -363,20 +366,63 @@ export class AnemoiEngine {
   /* ---------------- 天体打光 ---------------- */
 
   // 天体越高越亮（日出 / 日落压暗、中天最亮），并且在天体周围铺一圈柔光。
-  // 两种情况都做一阶平滑，切光影 / 开关天体时不会跳。
-  updateCelestialLight(dt: number) {
-    const arc = celestialArc(this.celestial, this.lightKey, this.hour)
+  // 光影是连续的：每帧按当前时刻算一次目标调色板，再缓动过去。
+  updateLighting(dt: number) {
+    const d = Math.max(dt, 0)
+
+    // 目标时刻：自动跟真实时间走，手动跟滑块，固定挡位用该挡位代表时刻
+    if (!this.paused || this.lightMode === 'manual') {
+      this._targetHour =
+        this.lightMode === 'auto'
+          ? clockHour()
+          : this.lightMode === 'manual'
+            ? this.manualHour
+            : LIGHT_HOURS[this.lightMode]
+    }
+
+    // 时刻自己缓动：切挡位时天色与天体一起滑过去，而不是一帧跳到位。
+    // 走最短路径（跳过去 20 多小时会直接把天色拉过头）
+    let delta = this._targetHour - this.hour
+    delta = (((delta + 12) % 24) + 24) % 24 - 12
+    // 手动拖滑块要跟手（τ ≈ 0.12s），切挡位 / 跨昼夜时慢一点（τ ≈ 0.55s）
+    const rate = this.lightMode === 'manual' ? 8 : 1.8
+    if (Math.abs(delta) < 1e-4) this.hour = ((this._targetHour % 24) + 24) % 24
+    else this.hour = (((this.hour + delta * (1 - Math.exp(-d * rate))) % 24) + 24) % 24
+
+    // 调色板直接由时刻算出；只有时刻变了或季节在淡入时才重算
+    let dirty = false
+    if (this.hour !== this._paletteHour || this._seasonT < 1) {
+      this._paletteHour = this.hour
+      const lit = lightAt(this.hour)
+      if (this._seasonT < 1) {
+        this._seasonT = Math.min(1, this._seasonT + d / 1.2)
+        this.palette = interpolatePalette(
+          cloneSeasonLight(this._prevSeason, lit),
+          cloneSeasonLight(this.seasonKey, lit),
+          this._seasonT,
+        )
+      } else {
+        this.palette = cloneSeasonLight(this.seasonKey, lit)
+      }
+      dirty = true
+    }
+
+    const arc = celestialArc(this.celestial, this.palette.isDay, this.hour)
     const day = this.palette.isDay
     const peak = day ? 1.12 : 1.07
     const base = day ? 0.85 : 0.94
     const targetExposure = base + (peak - base) * arc.height
     const targetGlow = arc.isSun ? 1.1 : 0.9
-    const k = 1 - Math.exp(-Math.max(dt, 0) * 1.8)
+    const k = 1 - Math.exp(-d * 1.8)
     this.exposure += (targetExposure - this.exposure) * k
     this.glowAmt += (targetGlow - this.glowAmt) * k
     this.U.uCelestial.value.set(arc.x, arc.y, this.glowAmt)
-    if (Math.abs(this.exposure - this._appliedExposure) > 0.001) this.applyPaletteUniforms()
-    else this.U.uExposure.value = this.exposure
+
+    // 空闲帧（时刻停了、季节也淡完了、曝光也稳了）不再重推 uniform
+    if (dirty || Math.abs(this.exposure - this._pushedExposure) > 0.0015) {
+      this.applyPaletteUniforms()
+      this._pushedExposure = this.exposure
+    }
   }
 
   /* ---------------- 交互 ---------------- */
@@ -406,11 +452,6 @@ export class AnemoiEngine {
 
   setCelestial(mode: CelestialMode) {
     this.celestial = mode || 'auto'
-  }
-
-  setLightAuto(on: boolean) {
-    this.lightAuto = !!on
-    this.hour = on ? clockHour() : (LIGHT_HOURS[this.lightKey] ?? this.hour)
   }
 
   pointerMove(nx: number, ny: number) {
@@ -485,18 +526,11 @@ export class AnemoiEngine {
   }
 
   tick(dt: number) {
-    if (!this.paused) {
-      this.time += dt
-      // 手动光影用该光位的代表时刻，自动模式跟真实时间走
-      this.hour = this.lightAuto ? clockHour() : (LIGHT_HOURS[this.lightKey] ?? 12)
-    }
+    if (!this.paused) this.time += dt
     const step = this.paused ? 0 : dt
 
-    if (this.transition < 1) {
-      this.transition = Math.min(1, this.transition + step / 1.5)
-      this.palette = interpolatePalette(this.fromPalette, this.targetPalette, this.transition)
-      this.applyPaletteUniforms()
-    }
+    // 时刻 / 调色板 / 天体光影每帧推一次：光影是连续渐变的，随时刻一直走
+    this.updateLighting(dt)
 
     this.pointer.vx *= 0.88
     const p = this.palette
@@ -510,7 +544,6 @@ export class AnemoiEngine {
     this.U.uTime.value = this.time
     this.U.uWindSpeed.value = this.windSpeed
     this.U.uWaveAmp.value = this.waveAmp
-    this.updateCelestialLight(dt)
 
     const ptr = this.U.uPointer.value
     if (this.pointer.active && this.pointer.x >= 0) {
@@ -541,7 +574,6 @@ export class AnemoiEngine {
       time: this.time,
       windSpeed: this.windSpeed,
       celestial: this.celestial,
-      lightKey: this.lightKey,
       hour: this.hour,
       cellW: this.cellW,
       cellH: this.cellH,
@@ -575,8 +607,4 @@ export class AnemoiEngine {
 
 function isSeasonKey(key: string): key is SeasonKey {
   return (SEASON_KEYS as string[]).includes(key)
-}
-
-function isLightKey(key: string): key is LightKey {
-  return (LIGHT_KEYS as string[]).includes(key)
 }

@@ -3,8 +3,7 @@
 // 现在只把「哪一格、画哪个字形、什么颜色」摊平成实例数据，一次上传。
 
 import { CONSTELLATIONS, mixColor, gradientAt, clamp } from '../state/palette'
-import type { LightKey, RGB } from '../state/palette'
-import { isDayLight } from '../state/auto'
+import type { RGB } from '../state/palette'
 import type { CelestialMode } from '../state/config'
 import type { EntityUpdateCtx, Grid, RenderCtx } from './types'
 
@@ -23,16 +22,10 @@ export interface CelestialArc {
   visible: boolean // 关掉天体时仍然参与打光，只是不画那一片字形
 }
 
-export function celestialArc(
-  celestial: CelestialMode,
-  lightKey: LightKey,
-  hour: number,
-): CelestialArc {
-  // 关掉天体只是不画它，曝光与柔光得留着：那就按当前光位推断该是谁在天上
+export function celestialArc(celestial: CelestialMode, isDay: boolean, hour: number): CelestialArc {
+  // 关掉天体只是不画它，曝光与柔光得留着：那就按当前天色推断该是谁在天上
   const visible = !!celestial && celestial !== 'off'
-  const isSun = visible
-    ? celestial === 'sun' || (celestial === 'auto' && isDayLight(lightKey))
-    : isDayLight(lightKey)
+  const isSun = visible ? celestial === 'sun' || (celestial === 'auto' && isDay) : isDay
   // 白天 6:00 起、夜里 18:00 起各自走一条从左到右的弧线
   const rawT = isSun ? (hour - 6) / 12 : ((((hour - 18) % 24) + 24) % 24) / 12
   const t = clamp(rawT, 0, 1)
@@ -268,8 +261,8 @@ export function createEntities(): Entities {
 
   // 太阳 / 月亮：画在风机之前（叶片压在它上面），按当前时刻落在天空弧线上
   function collectCelestial(ctx: RenderCtx, out: number[]) {
-    const { celestial, lightKey, hour, grid, cellW, cellH, w, h, palette, stops, atlasIndex } = ctx
-    const arc = celestialArc(celestial, lightKey, hour)
+    const { celestial, hour, grid, cellW, cellH, w, h, palette, stops, atlasIndex } = ctx
+    const arc = celestialArc(celestial, palette.isDay, hour)
     if (!arc.visible) return
 
     const isSun = arc.isSun

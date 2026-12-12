@@ -8,7 +8,7 @@ const STORAGE_KEY = 'anemoi.config.v2'
 const LEGACY_KEY = 'ascii_wheat_wallpaper_config_v1'
 
 export type SeasonSetting = 'auto' | SeasonKey
-export type LightSetting = 'auto' | LightKey
+export type LightSetting = 'auto' | 'manual' | LightKey
 export type CelestialMode = 'auto' | 'sun' | 'moon' | 'off'
 
 export interface Pos {
@@ -18,7 +18,8 @@ export interface Pos {
 
 export interface Settings {
   season: SeasonSetting // auto | spring | summer | autumn | winter
-  light: LightSetting // auto | noon | midday | pinkdusk | sunset | night
+  light: LightSetting // auto（跟真实时间）| manual（滑块调时刻）| 五个固定挡位
+  hour: number // 手动模式下的时刻（0..24 小数）
   windSpeed: number
   waveAmp: number
   fontSize: number
@@ -33,7 +34,8 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   season: 'auto',
   light: 'auto',
-  windSpeed: 1.0,
+  hour: 17.2,
+  windSpeed: 0.5,
   waveAmp: 1.1,
   fontSize: 14,
   paused: false,

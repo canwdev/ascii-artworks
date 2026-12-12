@@ -3,34 +3,37 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useDocumentVisibility, useIntervalFn, useNow } from '@vueuse/core'
 import { AnemoiEngine } from './render/engine'
 import { settings } from './state/config'
-import { autoLightKey, autoSeasonKey } from './state/auto'
+import { autoLightKey, autoSeasonKey, clockHour, formatDate } from './state/auto'
 import HudPanel from './components/HudPanel.vue'
 import FabButton from './components/FabButton.vue'
 
 const canvas = ref<HTMLCanvasElement | null>(null)
 let engine: AnemoiEngine | null = null
 
-// 自动模式每 30 秒重算一次：跨过整点会自动换光影，跨月自动换季（带 1.5s 渐变）
+// 自动模式每 15 秒重算一次：时刻是连续的，光影会自己滑过去（跨月还会换季）
 // （vueuse v15 的 useNow 不再收 interval，改由 scheduler 控制刷新节奏）
-const now = useNow({ scheduler: (cb) => useIntervalFn(cb, 30_000, { immediate: true }) })
+const now = useNow({ scheduler: (cb) => useIntervalFn(cb, 15_000, { immediate: true }) })
 // 只在页面真正不可见（切到后台标签页 / 最小化）时自动暂停，回到前台自动继续。
 // 不复用 useWindowFocus：仅仅失焦（例如点到别的窗口）不该停帧。
 const visibility = useDocumentVisibility()
 const foreground = computed(() => visibility.value === 'visible')
 
 const seasonKey = computed(() => (settings.value.season === 'auto' ? autoSeasonKey(now.value) : settings.value.season))
-const lightKey = computed(() => (settings.value.light === 'auto' ? autoLightKey(now.value) : settings.value.light))
+// 自动模式下当前最接近的挡位（只用来给面板上的选项起名字）
+const autoLight = computed(() => autoLightKey(now.value))
+const autoHour = computed(() => clockHour(now.value))
+const today = computed(() => formatDate(now.value))
 
 onMounted(() => {
   const eng = new AnemoiEngine(canvas.value as HTMLCanvasElement)
   engine = eng
   eng.setSeason(seasonKey.value)
-  eng.setLight(lightKey.value)
+  eng.setHour(settings.value.hour)
+  eng.setLightMode(settings.value.light)
   eng.setWindSpeed(settings.value.windSpeed)
   eng.setWaveAmp(settings.value.waveAmp)
   eng.setDensity(settings.value.fontSize)
   eng.setPaused(settings.value.paused)
-  eng.setLightAuto(settings.value.light === 'auto')
   eng.setShowTurbine(settings.value.showTurbine)
   eng.setCelestial(settings.value.celestial)
   eng.start()
@@ -51,10 +54,13 @@ watch(foreground, (on) => {
 })
 
 watch(seasonKey, (v) => engine?.setSeason(v))
-watch(lightKey, (v) => engine?.setLight(v))
 watch(
   () => settings.value.light,
-  (v) => engine?.setLightAuto(v === 'auto'),
+  (v) => engine?.setLightMode(v),
+)
+watch(
+  () => settings.value.hour,
+  (v) => engine?.setHour(v),
 )
 watch(
   () => settings.value.windSpeed,
@@ -88,7 +94,9 @@ watch(
   <HudPanel
     v-show="!settings.hidden"
     :season-key="seasonKey"
-    :light-key="lightKey"
+    :auto-light-key="autoLight"
+    :auto-hour="autoHour"
+    :today="today"
     @hide="settings.hidden = true"
   />
 

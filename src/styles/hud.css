@@ -105,21 +105,19 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  opacity: 0.3;
+  /* 顶部握柄兼日期标签：等宽数字，换日时不会左右跳 */
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
+  opacity: 0.42;
   cursor: default;
-}
-
-.grip i {
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: currentColor;
 }
 
 .field {
   display: grid;
-  grid-template-columns: 26px 1fr;
+  grid-template-columns: 34px 1fr;
   align-items: center;
   gap: 6px;
 }
@@ -190,9 +188,15 @@ body,
 
 .slider {
   display: grid;
-  grid-template-columns: 26px 1fr;
+  grid-template-columns: 34px 1fr;
   align-items: center;
   gap: 6px;
+}
+
+/* 时刻标签：等宽数字，拖滑块时不会左右抖 */
+.slider > span.clock {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
 }
 
 input[type='range'] {
@@ -220,6 +224,20 @@ input[type='range']::-webkit-slider-thumb {
 
 input[type='range']::-webkit-slider-thumb:hover {
   transform: scale(1.25);
+}
+
+/* 禁用态：自动 / 固定挡位下只当刻度条看 */
+input[type='range']:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+input[type='range']:disabled::-webkit-slider-thumb {
+  transform: none;
+}
+
+input[type='range']:disabled::-webkit-slider-thumb:hover {
+  transform: none;
 }
 
 input[type='range']::-moz-range-thumb {
@@ -336,7 +354,7 @@ input[type='range']::-moz-range-thumb {
   background: rgba(10, 8, 6, 0.28);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(0, 0, 0, 0.18);
   color: var(--ink);
-  opacity: 0.55;
+  opacity: 0.35;
   cursor: grab;
   touch-action: none;
   transition: opacity 0.25s ease, background 0.2s ease, border-color 0.2s ease;
