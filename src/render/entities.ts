@@ -20,20 +20,24 @@ export interface CelestialArc {
   y: number
   t: number // 弧线参数 0..1
   height: number // 0..1，离地平线的高度
+  visible: boolean // 关掉天体时仍然参与打光，只是不画那一片字形
 }
 
 export function celestialArc(
   celestial: CelestialMode,
   lightKey: LightKey,
   hour: number,
-): CelestialArc | null {
-  if (!celestial || celestial === 'off') return null
-  const isSun = celestial === 'sun' || (celestial === 'auto' && isDayLight(lightKey))
+): CelestialArc {
+  // 关掉天体只是不画它，曝光与柔光得留着：那就按当前光位推断该是谁在天上
+  const visible = !!celestial && celestial !== 'off'
+  const isSun = visible
+    ? celestial === 'sun' || (celestial === 'auto' && isDayLight(lightKey))
+    : isDayLight(lightKey)
   // 白天 6:00 起、夜里 18:00 起各自走一条从左到右的弧线
   const rawT = isSun ? (hour - 6) / 12 : ((((hour - 18) % 24) + 24) % 24) / 12
   const t = clamp(rawT, 0, 1)
   const height = Math.sin(Math.PI * t)
-  return { isSun, x: 0.1 + 0.8 * t, y: 0.07 + (1 - height) * 0.24, t, height }
+  return { isSun, x: 0.1 + 0.8 * t, y: 0.07 + (1 - height) * 0.24, t, height, visible }
 }
 
 interface Star {
@@ -266,7 +270,7 @@ export function createEntities(): Entities {
   function collectCelestial(ctx: RenderCtx, out: number[]) {
     const { celestial, lightKey, hour, grid, cellW, cellH, w, h, palette, stops, atlasIndex } = ctx
     const arc = celestialArc(celestial, lightKey, hour)
-    if (!arc) return
+    if (!arc.visible) return
 
     const isSun = arc.isSun
     const cx = arc.x * grid.cols
@@ -292,16 +296,17 @@ export function createEntities(): Entities {
         if (d > 1) continue
 
         if (isSun) {
-          const ch = d < 0.36 ? '@' : d < 0.64 ? '#' : d < 0.86 ? '*' : '+'
+          // 太阳用轻一点的笔画：星体本身靠柔光托着，颗颗密字会抢掉整片天空的主角
+          const ch = d < 0.3 ? '@' : d < 0.6 ? '*' : d < 0.86 ? ':' : '·'
           const tint = mixColor(palette.celestialGlow, palette.celestialColor, 0.3 + (1 - d) * 0.7)
-          push(out, col, row, atlasIndex[ch], tint, 1)
+          push(out, col, row, atlasIndex[ch], tint, 0.55)
           continue
         }
 
         if (waxing ? u > terminator : u < -terminator) {
-          const ch = d < 0.3 ? '@' : d < 0.62 ? '#' : d < 0.88 ? '*' : '+'
+          const ch = d < 0.28 ? '@' : d < 0.58 ? '*' : d < 0.86 ? ':' : '·'
           const tint = mixColor(palette.celestialGlow, palette.celestialColor, 0.28 + (1 - d) * 0.72)
-          push(out, col, row, atlasIndex[ch], tint, 1)
+          push(out, col, row, atlasIndex[ch], tint, 0.55)
         } else {
           // 暗面：只留一层极淡的轮廓，新月时也能看出位置
           const ch = d < 0.78 ? '.' : '·'
@@ -362,8 +367,10 @@ export function createEntities(): Entities {
         const dist = (i / steps) * bladeLenPx
         const px = hubX + cosA * dist
         const py = hubY + sinA * dist
-        const col = Math.round(px / cellW)
-        const row = Math.round(py / cellH)
+        // 取格子中心：格子占 [col, col+1)，所以要用 floor 而不是 round——
+        // round 会把整根叶片平均推后半个格子，看上去就是往右下偏。
+        const col = Math.floor(px / cellW)
+        const row = Math.floor(py / cellH)
         const color = i <= 2 ? towerMain : towerShade
         // 原版用 shadowBlur 给叶片加柔光；这里先铺一层粗笔画当光晕，
         // 再盖一层细的，效果等价但只有一次实例化

@@ -117,8 +117,8 @@ vec3 celestialGlowAt(vec3 col, vec2 nv) {
   if (uCelestial.z <= 0.001) return col;
   vec2 d = nv - uCelestial.xy;
   d.x *= 1.35;                                  // 按屏幕比例压一下横向，光斑才不成椭圆
-  float glow = exp(-dot(d, d) / 0.018) * uCelestial.z;
-  return col + uCelestialTint * glow * 0.24;
+  float glow = exp(-dot(d, d) / 0.024) * uCelestial.z;
+  return col + uCelestialTint * glow * 0.42;
 }`
 
 // 云：两层值噪声叠出云团，再乘一层极低频团簇遮罩（让云成片出现、中间留出晴空）。
@@ -157,9 +157,11 @@ vec3 cloudOver(vec3 bg, vec2 nv) {
   vec2 c = cloudAt(nv);
   if (c.x <= 0.002) return bg;
   // 云顶接光、云底压暗，只做明度差不去混白色：混白会让云发灏、脏。
-  vec3 ink = uCloudColor * mix(0.92, 1.05, 0.5 + c.y * 0.5);
+  // 整体抬高一档：云是这一层里最亮的东西，压太低就成了一团灰。
+  vec3 ink = uCloudColor * mix(1.0, 1.1, 0.5 + c.y * 0.5);
   // 云本身也带空气透视：往当下的天色靠，云和天空才连成一片而不是贴上去的一大块。
-  ink = mix(ink, bg, 0.2);
+  // 但只掺一点点：掺多了云就洗成和天空同色的灰。
+  ink = mix(ink, bg, 0.05);
   // 越低越淡，到地平线（CLOUD_RIM）时已经完全并进天色，不留切线
   float fade = 1.0 - smoothstep(0.2, CLOUD_RIM, nv.y);
   return mix(bg, ink, c.x * 0.68 * fade);

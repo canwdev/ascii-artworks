@@ -367,14 +367,14 @@ export class AnemoiEngine {
   updateCelestialLight(dt: number) {
     const arc = celestialArc(this.celestial, this.lightKey, this.hour)
     const day = this.palette.isDay
-    const peak = day ? 1.06 : 1.03
-    const base = day ? 0.9 : 0.98
-    const targetExposure = arc ? base + (peak - base) * arc.height : 1
-    const targetGlow = arc ? (arc.isSun ? 1 : 0.8) : 0
+    const peak = day ? 1.12 : 1.07
+    const base = day ? 0.85 : 0.94
+    const targetExposure = base + (peak - base) * arc.height
+    const targetGlow = arc.isSun ? 1.1 : 0.9
     const k = 1 - Math.exp(-Math.max(dt, 0) * 1.8)
     this.exposure += (targetExposure - this.exposure) * k
     this.glowAmt += (targetGlow - this.glowAmt) * k
-    this.U.uCelestial.value.set(arc ? arc.x : 0.5, arc ? arc.y : 0.2, this.glowAmt)
+    this.U.uCelestial.value.set(arc.x, arc.y, this.glowAmt)
     if (Math.abs(this.exposure - this._appliedExposure) > 0.001) this.applyPaletteUniforms()
     else this.U.uExposure.value = this.exposure
   }
