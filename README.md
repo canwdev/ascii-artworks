@@ -74,11 +74,11 @@ src/render/field.js        麦田（实例化 + 顶点风场）
 src/render/sprites.js      精灵实例化层
 src/render/ascii.js        ASCII 合成
 src/render/entities.js     星、星座、鸟、天气、萤火、风机的CPU侧逻辑
-scripts/verify.mjs         无头冒烟测试：控制台报错 + 帧耗时 + 截图
+scripts/verify.mjs         无头冒烟测试：控制台报错 + 帧间隔 + 渲染器
 scripts/perf.mjs           原版/新版性能对照
-scripts/shots.mjs          默认 / 冬夜 / 涟漪 三态截图
 scripts/ui-check.mjs       面板拖拽 / 收起 / hover / 持久化回归
 scripts/fab-check.mjs      贴边图标的拖拽吸附与点击回归
+.github/workflows/deploy.yml  推 main 后用 bun 构建并发布 GitHub Pages
 ```
 
 `window.__anemoi` 暴露了引擎实例，方便在控制台里调参（`__anemoi.setSeason('winter')` 等）。
@@ -96,6 +96,8 @@ scripts/fab-check.mjs      贴边图标的拖拽吸附与点击回归
 
 所有设置（含面板与图标位置、收起状态）都在 `anemoi.config.v2` 这一个对象里，由 `useStorage` 托管；首次运行会把旧版 `ascii_wheat_wallpaper_config_v1` 的季节 / 光影 / 滑杆迁移过来。
 
+切到后台标签页或窗口失焦时会自动暂停渲染（`useDocumentVisibility` + `useWindowFocus`，回到前台接着跑），合上笔记本 / 挂机不再空转。
+
 ## 视觉对齐
 
 默认状态（秋 · 晚霞）与原版逐区域比过平均色，偏差在 5% 以内；画面结构（云带、山脊、风机位置、穗头密度、扫描线）沿用原版全部数值：
@@ -105,3 +107,12 @@ scripts/fab-check.mjs      贴边图标的拖拽吸附与点击回归
 - 稀疏度 / 穗头判定 / 颜色混合 / 风场公式：与原版 `sampleWindField()`、`render()` 一一对应
 
 MIT。
+
+
+## 发布（GitHub Pages）
+
+推 `main` 即自动构建并发布：`.github/workflows/deploy.yml` 用 `oven-sh/setup-bun` 装依赖、`bun run build` 出单文件、`actions/deploy-pages` 上传 `dist`。
+
+- 站点：<https://canwdev.github.io/anemoi-ascii/>
+- 首次需要在仓库 Settings → Pages 把 Source 设为 **GitHub Actions**（或用 `gh api -X POST repos/{owner}/{repo}/pages -f build_type=workflow` 建站）
+- 也可以手动触发：Actions → Deploy to GitHub Pages → Run workflow

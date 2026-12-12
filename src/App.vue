@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useNow } from '@vueuse/core'
+import { useDocumentVisibility, useNow, useWindowFocus } from '@vueuse/core'
 import { AnemoiEngine } from './render/engine.js'
 import { settings } from './state/config.js'
 import { autoLightKey, autoSeasonKey } from './state/auto.js'
@@ -12,6 +12,11 @@ let engine = null
 
 // 自动模式每 30 秒重算一次：跨过整点会自动换光影，跨月自动换季（带 1.5s 渐变）
 const now = useNow({ interval: 30_000 })
+// 页面不可见（切到后台标签页）或窗口失焦时自动暂停，回到前台自动继续
+const visibility = useDocumentVisibility()
+const focused = useWindowFocus()
+const foreground = computed(() => visibility.value === 'visible' && focused.value)
+
 const seasonKey = computed(() => (settings.value.season === 'auto' ? autoSeasonKey(now.value) : settings.value.season))
 const lightKey = computed(() => (settings.value.light === 'auto' ? autoLightKey(now.value) : settings.value.light))
 
@@ -24,12 +29,19 @@ onMounted(() => {
   engine.setDensity(settings.value.fontSize)
   engine.setPaused(settings.value.paused)
   engine.start()
+  if (!foreground.value) engine.stop()
   window.__anemoi = engine
 })
 
 onUnmounted(() => {
   engine?.dispose()
   engine = null
+})
+
+watch(foreground, (on) => {
+  if (!engine) return
+  if (on) engine.start()
+  else engine.stop()
 })
 
 watch(seasonKey, (v) => engine?.setSeason(v))

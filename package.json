@@ -10,7 +10,6 @@
     "preview": "vite preview",
     "verify": "bun scripts/verify.mjs dist/index.html",
     "perf": "bun scripts/perf.mjs legacy/anemoi.html dist/index.html",
-    "shots": "bun scripts/shots.mjs dist/index.html",
     "ui": "bun scripts/ui-check.mjs"
   },
   "dependencies": {
