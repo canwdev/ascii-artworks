@@ -115,4 +115,5 @@ MIT。
 
 - 站点：<https://canwdev.github.io/anemoi-ascii/>
 - 首次需要在仓库 Settings → Pages 把 Source 设为 **GitHub Actions**（或用 `gh api -X POST repos/{owner}/{repo}/pages -f build_type=workflow` 建站）
+- 建站时 GitHub 会自动生成 `github-pages` 环境，并把**当时的默认分支**写进部署分支策略。若之后默认分支改成 `main`，需要在 Settings → Environments → github-pages 里补一条 `main`，否则 deploy 会报 `Branch "main" is not allowed to deploy`
 - 也可以手动触发：Actions → Deploy to GitHub Pages → Run workflow
