@@ -63,7 +63,8 @@ float windWave(vec2 nv, float t) {
   float ws = uWindSpeed * uWindMul;
   float amp = uWaveAmp * uAmpMul;
   // 无风：草回到直立静止（指针推挤和涟漪仍然有效）
-  float calm = smoothstep(0.0, 0.06, ws);
+  // ws 的符号就是风向：正数向右吹，负数向左吹（时间项取负 ⇒ 波形反向行进）
+  float calm = smoothstep(0.0, 0.06, abs(ws));
   float n = (vnoise(vec2(nv.x * 5.2 - t * 0.55 * ws, nv.y * 3.8 + t * 0.18)) - 0.5) * 0.9;
   float w1 = sin(nv.x * 10.5 - t * 2.1 * ws * uStiff + nv.y * 3.0);
   float w2 = sin(nv.x * 19.5 - t * 3.2 * ws * uStiff - nv.y * 4.5) * 0.5;

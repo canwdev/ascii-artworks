@@ -38,7 +38,7 @@ body,
   left: 0;
   top: 0;
   z-index: 30;
-  width: 148px;
+  width: 176px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -333,7 +333,7 @@ input[type='range']::-moz-range-thumb {
   place-items: center;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(10, 8, 6, 0.78);
+  background: rgba(10, 8, 6, 0.28);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(0, 0, 0, 0.18);
   color: var(--ink);
   opacity: 0.55;

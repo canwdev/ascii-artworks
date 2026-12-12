@@ -16,7 +16,9 @@ const emit = defineEmits<{ hide: [] }>()
 const REPO_URL = 'https://github.com/canwdev/ascii-artworks'
 
 // 风力拉到 0 = 无风：草静止、风车停转、云不飘。标签也跟着变
-const calmWind = computed(() => settings.value.windSpeed <= 0)
+const calmWind = computed(() => Math.abs(settings.value.windSpeed) < 0.05)
+// 负值 = 向左吹（西风），正值 = 向右吹（东风）
+const windLabel = computed(() => (calmWind.value ? '无风' : settings.value.windSpeed < 0 ? '西风' : '东风'))
 
 const panelEl = ref<HTMLDivElement | null>(null)
 const gripEl = ref<HTMLDivElement | null>(null)
@@ -76,9 +78,9 @@ onMounted(async () => {
     x.value = saved.x
     y.value = saved.y
   } else {
-    // 默认：底部居中（与原版 HUD 的位置一致）
-    x.value = Math.round((window.innerWidth - el.offsetWidth) / 2)
-    y.value = Math.round(window.innerHeight - el.offsetHeight - 24)
+    // 默认：贴着右侧，与收起后的贴边图标（设置按钮）同一水平位置
+    x.value = Math.round(window.innerWidth - el.offsetWidth - MARGIN)
+    y.value = Math.round(window.innerHeight * 0.8 - el.offsetHeight / 2)
   }
   clampPosition()
 })
@@ -138,8 +140,15 @@ onMounted(async () => {
     <div class="sep"></div>
 
     <label class="slider">
-      <span>{{ calmWind ? '无风' : '风力' }}</span>
-      <input v-model.number="settings.windSpeed" type="range" min="0" max="2.8" step="0.1" aria-label="风力" />
+      <span :title="calmWind ? '无风' : settings.windSpeed < 0 ? '向左吹' : '向右吹'">{{ windLabel }}</span>
+      <input
+        v-model.number="settings.windSpeed"
+        type="range"
+        min="-2.8"
+        max="2.8"
+        step="0.1"
+        aria-label="风力（负值向左）"
+      />
     </label>
     <label class="slider">
       <span>波纹</span>

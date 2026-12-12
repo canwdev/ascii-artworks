@@ -26,7 +26,7 @@ export interface Settings {
   hidden: boolean
   showTurbine: boolean
   celestial: CelestialMode // auto | sun | moon | off
-  panelPos: Pos | null // 像素；null 表示默认位置（底部居中）
+  panelPos: Pos | null // 像素；null 表示默认位置（右侧贴边、与贴边图标同高）
   fabPos: Pos | null // 像素；null 表示贴右边、距底部 20%
 }
 

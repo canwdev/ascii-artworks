@@ -213,10 +213,14 @@ export function createEntities(): Entities {
       if (m.life <= 0 || m.y > 1.02) disturbed.splice(i, 1)
     }
 
+    // 风向：萤火随风漂（负风速 = 向左），两边界都能环绕
+    const windDir = ctx.windSpeed < 0 ? -1 : 1
+    const windMag = Math.abs(ctx.windSpeed)
     for (const m of motes) {
-      m.x += m.vx * ctx.windSpeed * dt
+      m.x += windDir * m.vx * windMag * dt
       m.y += (m.vy + Math.sin(ctx.time * 1.5 + m.phase) * 0.012) * dt
       if (m.x > 1.03) m.x = -0.03
+      else if (m.x < -0.03) m.x = 1.03
       if (m.y < 0.24) m.y = 0.96
       if (m.y > 0.98) m.y = 0.26
     }
@@ -237,6 +241,7 @@ export function createEntities(): Entities {
         wp.y += Math.sin(ctx.time * 1.4 + wp.phase) * 0.02 * dt
       }
       if (wp.x > 1.04) wp.x = -0.04
+      else if (wp.x < -0.04) wp.x = 1.04
       if (wp.y > 1.04) {
         wp.y = -0.04
         wp.x = Math.random()
