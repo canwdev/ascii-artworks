@@ -1,4 +1,4 @@
-// UI 回归：竖版面板 / 拖拽 / 收起贴边 / hover 透明度 / 持久化 / 自动模式
+// UI 回归：面板布局（收起到右上角 / GitHub 图标）、拖拽、收起贴边、hover、resize 自适应、持久化
 import puppeteer from 'puppeteer-core'
 import { pathToFileURL } from 'node:url'
 import path from 'node:path'
@@ -23,94 +23,81 @@ p.on('console', async (m) => {
 })
 
 await p.goto(url, { waitUntil: 'load' })
-await new Promise((r) => setTimeout(r, 1200))
+await new Promise((r) => setTimeout(r, 1100))
 
-const box = (sel) => p.$eval(sel, (el) => {
+const rect = (sel) => p.$eval(sel, (el) => {
   const r = el.getBoundingClientRect()
   return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }
 })
+const stored = () => p.evaluate(() => JSON.parse(localStorage.getItem('anemoi.config.v2') || 'null'))
+const panelDisplay = () => p.evaluate(() => getComputedStyle(document.querySelector('.panel')).display)
+const fabDisplay = () => p.evaluate(() => getComputedStyle(document.querySelector('.fab')).display)
 
-const state = () => p.evaluate(() => ({
-  hidden: window.__anemoi && document.querySelector('.panel') ?
-    getComputedStyle(document.querySelector('.panel')).display === 'none' ||
-    document.querySelector('.panel').style.display === 'none' : null,
-  panelDisplay: getComputedStyle(document.querySelector('.panel')).display,
-  fabDisplay: getComputedStyle(document.querySelector('.fab')).display,
-  fabOpacity: getComputedStyle(document.querySelector('.fab')).opacity,
-  selects: [...document.querySelectorAll('.pick select')].map((s) => s.options[s.selectedIndex].text),
-  stored: JSON.parse(localStorage.getItem('anemoi.config.v2') || 'null'),
-  seasonKey: window.__anemoi?.seasonKey,
-  lightKey: window.__anemoi?.lightKey,
-  engineSeason: window.__anemoi?.season?.label,
-}))
+const layout = {
+  panel: await rect('.panel'),
+  corner: await rect('.corner'),
+  github: await p.$eval('.actions a', (a) => ({
+    href: a.getAttribute('href'),
+    target: a.getAttribute('target'),
+    rel: a.getAttribute('rel'),
+    label: a.getAttribute('aria-label'),
+  })),
+  actionsChildren: await p.evaluate(() => document.querySelectorAll('.actions > *').length),
+  headHeight: await p.$eval('.head', (el) => Math.round(el.getBoundingClientRect().height)),
+}
 
-const initial = await state()
-const panelBox0 = await box('.panel')
-
-// 1) 拖动面板（按住顶部 grip 往右下拖）
-const grip = await box('.grip')
-const gx = grip.x + grip.w / 2
-const gy = grip.y + grip.h / 2
-await p.mouse.move(gx, gy)
+// 拖动面板到右下角附近
+const grip = await rect('.grip')
+await p.mouse.move(grip.x + grip.w / 2, grip.y + grip.h / 2)
 await p.mouse.down()
-await p.mouse.move(gx + 160, gy - 220, { steps: 12 })
+await p.mouse.move(1380, 760, { steps: 14 })
 await p.mouse.up()
 await new Promise((r) => setTimeout(r, 400))
-const panelBox1 = await box('.panel')
-const afterDrag = await state()
+const afterDrag = { rect: await rect('.panel'), pos: (await stored()).panelPos }
 
-// 2) 收起
-await p.click('.actions .icon-btn:last-child')
+// resize 缩小：面板应被收回视口
+await p.setViewport({ width: 900, height: 560 })
+await new Promise((r) => setTimeout(r, 500))
+const afterShrink = { rect: await rect('.panel'), pos: (await stored()).panelPos, viewport: { w: 900, h: 560 } }
+
+// 收起（右上角按钮）→ 贴边图标
+await p.click('.corner')
 await new Promise((r) => setTimeout(r, 700))
-const hidden = await state()
-const fabBox = await box('.fab')
+const hidden = {
+  panelDisplay: await panelDisplay(),
+  fabDisplay: await fabDisplay(),
+  fab: await rect('.fab'),
+  fabPos: (await stored()).fabPos,
+  hidden: (await stored()).hidden,
+}
 
-// 3) hover 图标
-await p.hover('.fab')
-await new Promise((r) => setTimeout(r, 450))
-const hovered = (await state()).fabOpacity
-await p.mouse.move(10, 10)
-await new Promise((r) => setTimeout(r, 450))
-const rested = (await state()).fabOpacity
-
-// 4) 点击图标展开（不应被拖动误触）
-await p.click('.fab')
+// resize 后图标重新吸附
+await p.setViewport({ width: 1100, height: 700 })
 await new Promise((r) => setTimeout(r, 600))
-const shown = await state()
-const panelBox2 = await box('.panel')
+const afterResizeFab = { fab: await rect('.fab'), fabPos: (await stored()).fabPos }
 
-// 5) 手动切季节
-await p.select('.pick select', 'winter')
-await new Promise((r) => setTimeout(r, 300))
-const manualSeason = await state()
+// hover / 点击展开
+await p.hover('.fab')
+await new Promise((r) => setTimeout(r, 420))
+const hoverOpacity = await p.$eval('.fab', (el) => getComputedStyle(el).opacity)
+await p.click('.fab')
+await new Promise((r) => setTimeout(r, 500))
+const shown = {
+  panelDisplay: await panelDisplay(),
+  fabDisplay: await fabDisplay(),
+  panelRect: await rect('.panel'),
+  pos: (await stored()).panelPos,
+}
 
-// 6) 重新加载：验证 hidden / 位置持久化
-await p.evaluate(() => { window.__anemoi = null })
-await p.evaluate(() => {
-  const raw = JSON.parse(localStorage.getItem('anemoi.config.v2'))
-  raw.hidden = true
-  localStorage.setItem('anemoi.config.v2', JSON.stringify(raw))
-})
+// 刷新后持久化
 await p.reload({ waitUntil: 'load' })
-await new Promise((r) => setTimeout(r, 1200))
-const afterReload = await state()
-const fabBox2 = await box('.fab')
+await new Promise((r) => setTimeout(r, 1100))
+const reloaded = {
+  panelDisplay: await panelDisplay(),
+  fabDisplay: await fabDisplay(),
+  pos: (await stored()).panelPos,
+  fabPos: (await stored()).fabPos,
+}
 
-console.log(JSON.stringify({
-  initial,
-  panelBox0,
-  panelBox1,
-  afterDragPos: afterDrag.stored?.panelPos,
-  hidden,
-  fabBox,
-  viewport: { w: 1440, h: 810 },
-  fabExpected: { rightEdgeX: 1440 - fabBox.w - 12, y: Math.round(810 * 0.8 - fabBox.h / 2) },
-  hoverOpacity: hovered,
-  restOpacity: rested,
-  shownAgain: { panelDisplay: shown.panelDisplay, fabDisplay: shown.fabDisplay, pos: shown.stored?.panelPos, panelBox2 },
-  manualSeason,
-  afterReload,
-  fabBox2,
-  errs,
-}, null, 1))
+console.log(JSON.stringify({ layout, afterDrag, afterShrink, hidden, afterResizeFab, hoverOpacity, shown, reloaded, errs }, null, 1))
 await b.close()

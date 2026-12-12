@@ -43,7 +43,7 @@ body,
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 8px 11px 9px;
+  padding: 4px 11px 9px;
   border-radius: 14px;
   background: var(--panel-bg);
   border: 1px solid var(--panel-border);
@@ -53,8 +53,44 @@ body,
   touch-action: none;
 }
 
+.head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  margin-bottom: 3px;
+}
+
+.corner {
+  position: absolute;
+  top: 0;
+  right: -6px;
+  width: 22px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-dim);
+  cursor: pointer;
+  transition: color 0.18s ease, background 0.18s ease;
+}
+
+.corner:hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.corner svg {
+  width: 11px;
+  height: 11px;
+}
+
 .grip {
-  height: 9px;
+  height: 14px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -194,6 +230,7 @@ input[type='range']::-moz-range-thumb {
 
 .icon-btn {
   flex: 1;
+  text-decoration: none;
   height: 24px;
   display: grid;
   place-items: center;

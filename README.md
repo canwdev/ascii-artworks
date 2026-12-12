@@ -1,4 +1,4 @@
-# anemoi · ASCII 四季波纹麦田壁纸（GPU 重构版）
+# ascii-artworks · ASCII 四季波纹麦田壁纸（GPU 重构版）
 
 原版是一个 1,350 行的单文件 Canvas2D 页面：每帧要提交约 **9,400 次 `fillText`**、**8,000 次 `shadowBlur` 状态切换**，4K 屏下涨到 **35,000 次**文本绘制，帧率直接跌到个位数。
 这一版把整场搬进 three.js / WebGL2：风场在顶点着色器里算，字符从**字形图集**里查，整屏只做一次全屏合成 —— 视觉尽量对齐原版，主线程每帧开销从几十毫秒降到 1–2 毫秒。
@@ -113,7 +113,7 @@ MIT。
 
 推 `main` 即自动构建并发布：`.github/workflows/deploy.yml` 用 `oven-sh/setup-bun` 装依赖、`bun run build` 出单文件、`actions/deploy-pages` 上传 `dist`。
 
-- 站点：<https://canwdev.github.io/anemoi-ascii/>
+- 站点：<https://canwdev.github.io/ascii-artworks/>
 - 首次需要在仓库 Settings → Pages 把 Source 设为 **GitHub Actions**（或用 `gh api -X POST repos/{owner}/{repo}/pages -f build_type=workflow` 建站）
 - 建站时 GitHub 会自动生成 `github-pages` 环境，并把**当时的默认分支**写进部署分支策略。若之后默认分支改成 `main`，需要在 Settings → Environments → github-pages 里补一条 `main`，否则 deploy 会报 `Branch "main" is not allowed to deploy`
 - 也可以手动触发：Actions → Deploy to GitHub Pages → Run workflow

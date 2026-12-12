@@ -1,6 +1,7 @@
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useDraggable } from '@vueuse/core'
+// 面板脚本：拖拽 + 节流 resize 自适应
+import { nextTick, onMounted, ref } from 'vue'
+import { useDraggable, useEventListener, useThrottleFn } from '@vueuse/core'
 import { settings } from '../state/config.js'
 import { SEASONS, LIGHTS, SEASON_KEYS, LIGHT_KEYS } from '../state/palette.js'
 
@@ -10,6 +11,8 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['hide'])
+
+const REPO_URL = 'https://github.com/canwdev/ascii-artworks'
 
 const panelEl = ref(null)
 const gripEl = ref(null)
@@ -37,6 +40,13 @@ function commit() {
   settings.value.panelPos = { x: Math.round(x.value), y: Math.round(y.value) }
 }
 
+// resize 时把面板收回视口；节流 120ms，避免拖动窗口时每帧重排
+const handleResize = useThrottleFn(() => {
+  clampPosition()
+  settings.value.panelPos = { x: Math.round(x.value), y: Math.round(y.value) }
+}, 120)
+useEventListener(window, 'resize', handleResize)
+
 onMounted(async () => {
   await nextTick()
   const el = panelEl.value
@@ -50,15 +60,19 @@ onMounted(async () => {
     y.value = Math.round(window.innerHeight - el.offsetHeight - 24)
   }
   clampPosition()
-  window.addEventListener('resize', clampPosition)
 })
-
-onBeforeUnmount(() => window.removeEventListener('resize', clampPosition))
 </script>
 
 <template>
   <div ref="panelEl" class="panel" :style="style">
-    <div ref="gripEl" class="grip" title="拖动面板"><i></i><i></i><i></i></div>
+    <div class="head">
+      <div ref="gripEl" class="grip" title="拖动面板"><i></i><i></i><i></i></div>
+      <button class="corner" type="button" title="收起面板" aria-label="收起面板" @click="emit('hide')">
+        <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3.4 3.4 8.6 8.6M8.6 3.4 3.4 8.6" />
+        </svg>
+      </button>
+    </div>
 
     <label class="field">
       <span>季节</span>
@@ -114,11 +128,20 @@ onBeforeUnmount(() => window.removeEventListener('resize', clampPosition))
         </svg>
       </button>
 
-      <button class="icon-btn" title="收起面板" aria-label="收起面板" @click="emit('hide')">
-        <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M4.6 2.4 8.2 6l-3.6 3.6" />
+      <a
+        class="icon-btn"
+        :href="REPO_URL"
+        target="_blank"
+        rel="noopener noreferrer"
+        title="GitHub 仓库"
+        aria-label="GitHub 仓库"
+      >
+        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path
+            d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"
+          />
         </svg>
-      </button>
+      </a>
     </div>
   </div>
 </template>

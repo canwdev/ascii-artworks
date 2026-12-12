@@ -1,6 +1,6 @@
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useDraggable } from '@vueuse/core'
+import { nextTick, onMounted, ref, watch } from 'vue'
+import { useDraggable, useEventListener, useThrottleFn } from '@vueuse/core'
 import { settings } from '../state/config.js'
 
 const emit = defineEmits(['show'])
@@ -55,10 +55,11 @@ onMounted(async () => {
   } else {
     anchorToRight()
   }
-  window.addEventListener('resize', clampY)
 })
 
-onBeforeUnmount(() => window.removeEventListener('resize', clampY))
+// 窗口尺寸变化（节流 120ms）：重新吸附到最近的边，并把 y 收回视口
+const handleResize = useThrottleFn(() => snapToEdge(), 120)
+useEventListener(window, 'resize', handleResize)
 
 // 每次「收起」都回到贴边位置（之后仍可拖动，位置会被记住）
 watch(
