@@ -21,7 +21,8 @@
 - `src/render/sky.ts` / `field.ts` / `sprites.ts`：三趟场景，都渲染到 `cols × rows` 的 cell RT（一格一像素）
 - `src/render/ascii.ts`：全屏合成，从字形图集取像素
 - `src/render/atlas.ts`：字符 + 8 角度 × 4 档粗细笔画，按字号与 DPR 一次光栅化
-- `src/render/entities.ts`：星、星座、鸟、天气、萤火、风机的 CPU 侧逻辑
+- `src/render/entities.ts`：星、星座、鸟、天气、萤火、流星、风机的 CPU 侧逻辑
+- `src/render/random.ts`：种子化随机（mulberry32 + 命名流）；一屏的样子由 `seed` 决定，`?seed=` 可复现
 - `src/render/types.ts`：渲染层共享类型（格子布局、uniform 表、收集函数上下文）
 - `src/render/framing.ts`：构图取景线（黄金分割：地平线、风机位置）
 - `src/state/`：调色板（含 `RGB` / `Season` / `Palette` 等类型）、自动季节/光影、`useStorage` 设置

@@ -14,7 +14,7 @@ const props = defineProps<{
   today: string // 当天日期 YYYY-MM-DD，显示在顶部握柄处
 }>()
 
-const emit = defineEmits<{ hide: [] }>()
+const emit = defineEmits<{ hide: []; reshuffle: [] }>()
 
 const REPO_URL = 'https://github.com/canwdev/ascii-artworks'
 
@@ -240,6 +240,21 @@ onMounted(async () => {
         <svg v-else viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
           <rect x="3" y="2" width="2.2" height="8" rx="0.6" />
           <rect x="6.8" y="2" width="2.2" height="8" rx="0.6" />
+        </svg>
+      </button>
+
+      <button
+        class="icon-btn"
+        type="button"
+        title="重新洗牌（换一屏星、云、远山）"
+        aria-label="重新洗牌"
+        @click="emit('reshuffle')"
+      >
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2.2" y="2.2" width="11.6" height="11.6" rx="2.4" />
+          <circle cx="5.7" cy="5.7" r="0.9" fill="currentColor" stroke="none" />
+          <circle cx="10.3" cy="10.3" r="0.9" fill="currentColor" stroke="none" />
+          <circle cx="8" cy="8" r="0.9" fill="currentColor" stroke="none" />
         </svg>
       </button>
 

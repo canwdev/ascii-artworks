@@ -11,6 +11,11 @@ uniform float uCols, uRows, uHorizon;
 uniform vec3 uHillColor;
 uniform float uCloudG[6];
 uniform float uHillTopA, uHillTopB, uHillBody;
+// 远山不再是一道写死的正弦：主频 / 相位 / 峰高都由种子给，
+// 于是每次打开的山不一定是同一座（偶尔还会是一座几乎躺平的矮山）。
+uniform vec4 uHillSeed;   // x: 主频, y: 主相位, z: 次频, w: 次相位
+uniform float uHillAmp;
+uniform float uHillBase;
 varying vec2 vUv;
 
 ${HASH}
@@ -43,7 +48,11 @@ void main() {
 
   if (row <= uHorizon) {
     // 远山只是地平线上的一层雾中剪影：峰高收短，着墨也压到六成以下
-    float hillH = floor(sin(nx * 7.2 + 0.6) * 1.3 + cos(nx * 15.0 - 1.2) * 0.75 + 1.55 + 0.5);
+    float hillH = floor(
+      sin(nx * uHillSeed.x + uHillSeed.y) * uHillAmp +
+      cos(nx * uHillSeed.z + uHillSeed.w) * uHillAmp * 0.6 +
+      uHillBase + 0.5
+    );
     float topRow = uHorizon - max(0.0, hillH);
     if (row >= topRow) {
       gid = (row == topRow) ? (mod(col, 2.0) < 0.5 ? uHillTopA : uHillTopB) : uHillBody;

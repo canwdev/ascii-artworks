@@ -29,6 +29,9 @@ float vnoise(vec2 p) {
   return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }`
 
+/** 同时存在的涟漪上限：GPU 侧 uniform 数组长度、CPU 侧淘汰上限都用它，改一处即可 */
+export const MAX_RIPPLES = 12
+
 export const WIND = /* glsl */ `
 uniform float uTime;
 uniform float uWindSpeed;
@@ -38,28 +41,35 @@ uniform float uAmpMul;
 uniform float uStiff;
 uniform float uSparsity;
 uniform vec4 uPointer;      // xy: 归一化位置, z: 横向速度, w: 是否激活
-uniform vec4 uRipples[8];   // xy: 中心, z: 半径, w: life * strength * 1.45
+uniform vec4 uRipples[${MAX_RIPPLES}];     // xy: 中心, z: 半径, w: 亮度（已含点亮曲线）
+uniform vec4 uRippleShape[${MAX_RIPPLES}]; // x: 带宽, y: 纵向压缩, z: 角向频率, w: 角向相位
+uniform float uRippleAngle; // 角向扰动强度（每屏的「涟漪性格」之一）
 uniform int uRippleCount;
 
-// 点击涟漪的环：0..1，供形变与提亮共用（提亮不能只靠 wave，否则暗季的底色上只管字形不管明度）
+// 点击 / 自动涟漪的环：0..1，供形变与提亮共用（提亮不能只靠 wave，否则暗季的底色上只管字形不管明度）
+// 环不是完美的同心圆：纵向按 ecc 压、沿角度再被揉一道，否则一眼就是圆规画的。
 float rippleRing(vec2 nv) {
   float ringSum = 0.0;
-  for (int i = 0; i < 8; i++) {
+  for (int i = 0; i < ${MAX_RIPPLES}; i++) {
     if (i >= uRippleCount) break;
     vec4 rp = uRipples[i];
+    vec4 sh = uRippleShape[i];
     vec2 d = nv - rp.xy;
-    d.y *= 0.72;
+    d.y *= sh.y;
     float dist = length(d);
+    float ang = atan(d.y, d.x);
+    float w = sh.x * (1.0 + uRippleAngle * sin(ang * sh.z + sh.w));
     float band = abs(dist - rp.z);
-    if (band < 0.09) {
-      ringSum += cos((band / 0.09) * 1.5707963) * rp.w;
+    if (band < w) {
+      ringSum += cos((band / w) * 1.5707963) * rp.w;
     }
   }
   return ringSum;
 }
 
 // 原版 sampleWindField 的 GPU 版：梯度噪声 + 双正弦 + 指针推挤 + 点击涟漪
-float windWave(vec2 nv, float t) {
+// ring 由调用方算好传进来：涟漪环一次求值就够，不必在 windWave(VS) 里再算一遍
+float windWave(vec2 nv, float t, float ring) {
   float ws = uWindSpeed * uWindMul;
   float amp = uWaveAmp * uAmpMul;
   // 无风：草回到直立静止（指针推挤和涟漪仍然有效）
@@ -81,7 +91,7 @@ float windWave(vec2 nv, float t) {
     }
   }
 
-  wave += rippleRing(nv);
+  wave += ring;
   return wave;
 }`
 

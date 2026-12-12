@@ -275,25 +275,6 @@ export const LIGHT_HOURS: Record<LightKey, number> = {
   night: 22.8,
 }
 
-export type Vec2 = [number, number]
-
-export interface Constellation {
-  stars: Vec2[]
-  links: [number, number][]
-}
-
-// ASCII 星座（归一化天空坐标），与原版一致
-export const CONSTELLATIONS: Constellation[] = [
-  {
-    stars: [[0.14, 0.11], [0.19, 0.14], [0.24, 0.12], [0.28, 0.16], [0.33, 0.14], [0.35, 0.2], [0.29, 0.21]],
-    links: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 3]],
-  },
-  {
-    stars: [[0.48, 0.08], [0.53, 0.13], [0.5, 0.19], [0.57, 0.17], [0.61, 0.1]],
-    links: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 1]],
-  },
-]
-
 export const lerp = (a: number, b: number, t: number): number => a + (b - a) * t
 export const clamp = (v: number, min: number, max: number): number => (v < min ? min : v > max ? max : v)
 export const smoothstep01 = (t: number): number => t * t * (3 - 2 * t)

@@ -11,6 +11,9 @@ in vec2 aCorner;
 in vec2 aCell;                 // x: 列, y: 行（0 在顶部）
 
 uniform float uCols, uRows, uHorizon;
+// xy: 哈希域偏移，z: 草簇相位。同一屏内固定，换一屏才变——
+// 于是每次打开草的成片纹路都不一样，但不会随时间闪。
+uniform vec3 uFieldSeed;
 
 varying float vBend, vCrest, vDepth, vHsh, vEdge, vRow, vNy, vRipple, vNx;
 
@@ -24,19 +27,25 @@ void main() {
   float ny = (row + 0.5) / uRows;
 
   // 与天空交界的抖动地平线：每个列自己的高度
-  float edgeRow = uHorizon + floor(windWave(vec2(nx, 0.37), uTime) * 1.45 + 0.5);
+  float edgeRow = uHorizon + floor(windWave(vec2(nx, 0.37), uTime, 0.0) * 1.45 + 0.5);
 
-  float cellHash = hash2(vec2(col, row));
-  float rowSeed = hash2(vec2(row * 1.7, 9.3));
-  float clump = sin(col * 0.45 + rowSeed * 6.2832) * 0.5 + 0.5;
+  float cellHash = hash2(vec2(col + uFieldSeed.x * 37.0, row + uFieldSeed.y * 53.0));
+  float rowSeed = hash2(vec2(row * 1.7 + uFieldSeed.y * 11.0, 9.3 + uFieldSeed.x * 7.0));
+  float clump = sin(col * 0.45 + rowSeed * 6.2832 + uFieldSeed.z * 6.2832) * 0.5 + 0.5;
 
-  // 稀疏度剔除：整株退化到屏幕外，连片元都不产生
-  if (row < edgeRow || cellHash < uSparsity + (1.0 - clump) * 0.14) {
+  // 涟漪环只求一次：既参与形变，也在片元里单独提亮一遍
+  float ring = rippleRing(vec2(nx, ny));
+  float ringFill = clamp(ring, 0.0, 1.0);
+
+  // 稀疏度剔除：整株退化到屏幕外，连片元都不产生。
+  // 但冬天的田本来就稀（sparsity 0.24），环再被随机剔除就断成一串虚线——
+  // 因此涟漪经过时把筛子放开，环才是一道实带而不是散点。
+  if (row < edgeRow || cellHash < (uSparsity + (1.0 - clump) * 0.14) * (1.0 - ringFill)) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
 
-  float wave = windWave(vec2(nx, ny), uTime);
+  float wave = windWave(vec2(nx, ny), uTime, ring);
   vBend = clamp(wave, -1.6, 1.6);
   vCrest = clamp((wave + 0.45) * 0.55, 0.0, 1.0);
   vDepth = clamp((row - uHorizon) / max(1.0, uRows - 1.0 - uHorizon), 0.0, 1.0);
@@ -46,7 +55,7 @@ void main() {
   vNy = ny;
   vNx = nx;
   // 涟漪环的影响：既参与形变，也在片元里单独提亮一遍
-  vRipple = clamp(rippleRing(vec2(nx, ny)), 0.0, 1.0);
+  vRipple = ringFill;
 
   // 一格一个像素的四边形，直接落在 cell RT 上
   gl_Position = vec4(
@@ -59,9 +68,14 @@ void main() {
 
 const FIELD_FS = /* glsl */ `
 uniform float uHorizon, uStrokeBase, uHeadCount, uStalkCount;
+// 涟漪把字换档用（与顶点着色器里的 uTime 是同一个 uniform）
+uniform float uTime;
 uniform float uHeads[6];
 uniform float uStalks[4];
 uniform vec3 uWheatShadow, uWheatBase, uWheatCrest, uWheatLight;
+// 0..1：地面亮到什么程度就该把涟漪「反相」——冬天地面接近纯白，往白里再提根本不动，
+// 改成往阴影里压，雪面上那道蓝紫色的暗环才读得出来。
+uniform float uRippleShade;
 
 varying float vBend, vCrest, vDepth, vHsh, vEdge, vRow, vNy, vRipple, vNx;
 
@@ -94,6 +108,21 @@ void main() {
     idx = uStrokeBase + wgt * 8.0 + bin;
   }
 
+  // 涟漪推过时，字符得跟着「动」：环里的每一格每隔一小会儿换一档字形，
+  // 角度跟着 bend 转、粗细也跳档，于是看上去是水纹把这片麦子按下去又弹起来，
+  // 而不是只把亮度刷一遍。时间项加上格子哈希，相邻格不同步，整片才像被推着翻。
+  float rippleStep = smoothstep(0.4, 0.78, vRipple);
+  if (rippleStep > 0.02) {
+    float beat = floor(uTime * 6.0 + h * 11.0 + depth * 4.0);
+    float ringAng = 1.5707963 - bend * 0.95 + mod(beat, 4.0) * 0.3926991;
+    float ringBin = mod(floor(ringAng / 0.3926991 + 0.5), 8.0);
+    float ringWgt = mod(beat, 4.0);
+    // 三分之二的时间用笔画族（连续的粗细 / 角度），三分之一换成当季字符（当季穗头池）：
+    // 两者交替，字符的“形状”本身也在变，不只是笔画抖动。
+    float headPick = uHeads[int(mod(beat, uHeadCount))];
+    idx = mod(beat, 3.0) < 1.0 ? headPick : (uStrokeBase + ringWgt * 8.0 + ringBin);
+  }
+
   // 穗头是受光的尖，茎是身后的体：两者之间的明暗差就是田的质感
   vec3 ink;
   if (isHead) {
@@ -109,10 +138,18 @@ void main() {
   float shimmer = clamp(vCrest * (0.4 + depth * 0.5) + (isHead ? 0.06 : 0.0), 0.0, 1.0);
   ink = mix(ink, uWheatLight, shimmer * (isHead ? 0.55 : 0.34));
 
-  // 点击涟漪扫过的地方要亮起来：秋日的暗金底色上，原来的波纹只改字形、不抬明度，看着发闷
+  // 涟漪扫过的地方要看得出来：秋日的暗金底上提亮就行，
+  // 但冬天地面已经接近纯白，再往白里提是没有余量的。
+  // 所以看底色亮度选方向：暗底提亮，亮底（雪）压成阴影环；
+  // uRippleShade 是整屏的「这张调色板有多亮」，再按每格墨色亮度收一道，
+  // 于是同一道环在近处是蓝影、在远处的暗田上仍是高光。
   float rippleLight = smoothstep(0.15, 0.95, vRipple) * 0.55;
-  ink = mix(ink, uWheatLight, rippleLight * (isHead ? 0.5 : 0.38));
-  ink = mix(ink, vec3(1.0, 0.97, 0.88), rippleLight * vCrest * 0.12);
+  float inkLum = dot(ink, vec3(0.299, 0.587, 0.114));
+  float shadeAmt = uRippleShade * smoothstep(0.35, 0.78, inkLum);
+  vec3 ringInk = mix(uWheatLight, uWheatShadow, shadeAmt);
+  ink = mix(ink, ringInk, rippleLight * (isHead ? 0.5 : 0.38));
+  // 亮底不要叠这层白高光，否则会把刚压下去的暗环又冲淡
+  ink = mix(ink, vec3(1.0, 0.97, 0.88), rippleLight * vCrest * 0.12 * (1.0 - shadeAmt));
 
   // 每格微小的明暗抖动，避免整片田变成一块平涂
   ink *= 0.93 + h * 0.14;

@@ -1,17 +1,39 @@
-// 场景实体（星点、星座、飞鸟、雨雪落叶、萤火、风机）。
+// 场景实体（星点、星座、飞鸟、雨雪落叶、萤火、流星、风机）。
 // 原版这里每帧要跑几百次 fillText 并开着 shadowBlur；
 // 现在只把「哪一格、画哪个字形、什么颜色」摊平成实例数据，一次上传。
+//
+// 随机全部走种子化 RNG（random.ts）：同一种子 resize 不会让星点重排，
+// 小屏变大屏只是末尾多出几颗；?seed= 可以复现同一屏。
 
-import { CONSTELLATIONS, mixColor, gradientAt, clamp } from '../state/palette'
-import type { RGB } from '../state/palette'
+import { mixColor, gradientAt, clamp } from '../state/palette'
+import type { RGB, WeatherType } from '../state/palette'
 import type { CelestialMode } from '../state/config'
 import type { EntityUpdateCtx, Grid, RenderCtx } from './types'
 import { GOLDEN, GOLDEN_TINY } from './framing'
+import { TAU, chance, int, range, stream } from './random'
+import type { Rng } from './random'
+import { MAX_RIPPLES } from './glsl'
 
 const STROKE_BIN = Math.PI / 8
 const SYNODIC_DAYS = 29.530588853
 const NEW_MOON_MS = Date.UTC(2000, 0, 6, 18, 24)
 const DAY_MS = 86_400_000
+/** 星座只从这一小撮星里长：数量固定，屏幕变大星座也不会变形 */
+const CONSTELLATION_POOL = 24
+const MAX_METEORS = 3
+const MAX_BIRDS = 12
+
+// 天气字符池：每场雨 / 雪 / 落叶在池子里给每颗粒子现抽一个字，
+// 而不是整季只有两个字（原来一场雪只有 '*' 和 '.'）。
+const WEATHER_CHARS: Record<WeatherType, readonly string[]> = {
+  rain: ['/', '|', '\\', '.'],
+  snow: ['*', 'o', '+', '.'],
+  leaves: ['~', 'c', 'v', '-'],
+  firefly: ['.', '*', '+'],
+}
+
+/** 把颜色整体提亮：最终的实例色会除以 255，所以 >255 就是「过曝」，在字形边缘能再吃出一点重量 */
+const scale = (c: RGB, k: number): RGB => [c[0] * k, c[1] * k, c[2] * k]
 
 /** 太阳 / 月亮在天空弧线上的位置（归一化），绘制与打光共用同一份 */
 export interface CelestialArc {
@@ -42,6 +64,11 @@ interface Star {
   ch: string
 }
 
+interface Constellation {
+  pts: [number, number][]
+  links: [number, number][]
+}
+
 interface Mote {
   x: number
   y: number
@@ -56,7 +83,8 @@ interface WeatherBit {
   y: number
   speed: number
   phase: number
-  ch: string
+  /** 0..1，渲染时用它去当季字符池里挑字形 */
+  r: number
 }
 
 interface Bird {
@@ -64,6 +92,16 @@ interface Bird {
   y: number
   speed: number
   phase: number
+  /** 1 = 向右飞，-1 = 向左飞 */
+  dir: number
+}
+
+interface Meteor {
+  x: number
+  y: number
+  vx: number
+  vy: number
+  life: number
 }
 
 interface Disturbed {
@@ -81,14 +119,36 @@ export interface Ripple {
   radius: number
   speed: number
   strength: number
+  /** 1 → 0；乘 decay 递减，每个环寿命不同 */
   life: number
+  decay: number
+  /** 环的形态：一次性定死，不随帧变化（否则会闪成噪点） */
+  band: number
+  ecc: number
+  angK: number
+  phase: number
+}
+
+/** 一屏的「涟漪性格」：带宽 / 椭圆度 / 角向频率 / 扰动强度都由种子定，点在哪儿只是抖一点 */
+export interface RipplePersona {
+  band: number
+  ecc: number
+  angK: number
+  angleGain: number
 }
 
 export interface Entities {
+  /** 换一屏，返回这一屏的涟漪性格（着色器里要用 angleGain） */
+  setSeed(seed: number): RipplePersona
   init(grid: Grid): void
   update(dt: number, ctx: EntityUpdateCtx): void
-  addRipple(nx: number, ny: number, strength?: number): void
+  addRipple(nx: number, ny: number, strength?: number, rings?: number): void
+  /** 田里自己起的一圈（无人交互时也有动静） */
+  spawnAutoRipple(): void
   spawnDisturbed(nx: number, ny: number, count: number, windSpeed: number): void
+  /** 放一群鸟飞过（发动机的低频随机事件调它） */
+  spawnFlock(): void
+  spawnMeteor(): void
   collectCelestial(ctx: RenderCtx, out: number[]): void
   collectTurbine(ctx: RenderCtx, out: number[]): void
   collectFront(ctx: RenderCtx, out: number[]): void
@@ -112,55 +172,151 @@ export function strokeGlyphForAngle(angleDown: number, strokeBase: number, weigh
   return strokeBase + weight * 8 + strokeBinForAngle(angleDown)
 }
 
+/**
+ * 星座不再写死坐标：从这一屏自己的星点里挑邻居、连成一棵最近邻树。
+ * 于是每一屏的夜空都是新的，而线段仍然短连着短，不会横穿整个天。
+ */
+function buildConstellations(rng: Rng, pool: Star[]): Constellation[] {
+  const out: Constellation[] = []
+  if (pool.length < 6) return out
+  const used = pool.map(() => false)
+  const clusters = int(rng, 1, 2)
+  for (let c = 0; c < clusters; c++) {
+    let start = -1
+    for (let k = 0; k < 8 && start < 0; k++) {
+      const i = int(rng, 0, pool.length - 1)
+      if (!used[i]) start = i
+    }
+    if (start < 0) break
+    used[start] = true
+    const members = [start]
+    const want = int(rng, 4, 7)
+    const maxD = range(rng, 0.09, 0.16)
+    while (members.length < want) {
+      const tail = pool[members[members.length - 1]]
+      let best = -1
+      let bestD = maxD
+      for (let j = 0; j < pool.length; j++) {
+        if (used[j]) continue
+        const d = Math.hypot(pool[j].x - tail.x, pool[j].y - tail.y)
+        if (d < bestD) {
+          bestD = d
+          best = j
+        }
+      }
+      if (best < 0) break
+      members.push(best)
+      used[best] = true
+    }
+    if (members.length < 3) continue
+    const links: [number, number][] = []
+    for (let i = 1; i < members.length; i++) {
+      let near = 0
+      let nearD = Infinity
+      for (let j = 0; j < i; j++) {
+        const d = Math.hypot(
+          pool[members[i]].x - pool[members[j]].x,
+          pool[members[i]].y - pool[members[j]].y,
+        )
+        if (d < nearD) {
+          nearD = d
+          near = j
+        }
+      }
+      links.push([near, i])
+    }
+    out.push({ pts: members.map((i) => [pool[i].x, pool[i].y] as [number, number]), links })
+  }
+  return out
+}
+
 export function createEntities(): Entities {
+  let seedValue = 0
+  let evRng = stream(0, 'events')
   const stars: Star[] = []
+  let constellations: Constellation[] = []
   const motes: Mote[] = []
   const weather: WeatherBit[] = []
-  const birds: Bird[] = [
-    { x: -0.08, y: 0.14, speed: 0.045, phase: 0.0 },
-    { x: -0.14, y: 0.17, speed: 0.043, phase: 1.4 },
-    { x: -0.11, y: 0.12, speed: 0.047, phase: 2.5 },
-  ]
+  const birds: Bird[] = []
+  const meteors: Meteor[] = []
   const disturbed: Disturbed[] = []
   const ripples: Ripple[] = []
   let turbineAngle = 0
+  let persona: RipplePersona = { band: 0.09, ecc: 0.72, angK: 3.2, angleGain: 0.22 }
+
+  /** 换一屏：种子决定星、云以外的全部实体，叶片初相也重来一次 */
+  function setSeed(seed: number): RipplePersona {
+    seedValue = seed >>> 0
+    evRng = stream(seedValue, 'events')
+    turbineAngle = range(stream(seedValue, 'turbine'), 0, TAU)
+    const ripRng = stream(seedValue, 'ripples')
+    persona = {
+      band: range(ripRng, 0.06, 0.11),
+      ecc: range(ripRng, 0.66, 0.82),
+      angK: range(ripRng, 2.2, 5.5),
+      angleGain: range(ripRng, 0.16, 0.32),
+    }
+    birds.length = 0
+    meteors.length = 0
+    return persona
+  }
 
   function init(grid: Grid) {
+    // 星点：位置全在 [0,1)，同种子下先前的星不动，屏幕变大只是末尾多几颗
+    const starRng = stream(seedValue, 'stars')
     stars.length = 0
     const starCount = Math.max(30, Math.floor(grid.cols * 0.5))
     for (let i = 0; i < starCount; i++) {
-      const r = Math.random()
-      stars.push({
-        x: Math.random(),
-        y: Math.random() * 0.34,
-        phase: Math.random() * Math.PI * 2,
-        speed: 0.9 + Math.random() * 2.2,
-        ch: r > 0.72 ? '+' : r > 0.35 ? '*' : '.',
-      })
+      const r = starRng()
+      const x = starRng()
+      const y = starRng() * 0.34
+      const phase = starRng() * TAU
+      const speed = 0.9 + starRng() * 2.2
+      stars.push({ x, y, phase, speed, ch: r > 0.8 ? '+' : r > 0.45 ? '*' : '.' })
     }
+    // 星座从高处的星里长：太靠地平线的星会与山脊、风机线条混在一起，读不成星座
+    const high = stars.filter((s) => s.y < 0.26)
+    constellations = buildConstellations(
+      stream(seedValue, 'constellations'),
+      high.slice(0, Math.min(high.length, CONSTELLATION_POOL)),
+    )
 
+    // 萤火成团：2~4 个小群 + 少量散点，比均匀撒点更像「几只几只地亮」
+    const moteRng = stream(seedValue, 'motes')
     motes.length = 0
+    const clumps = int(moteRng, 2, 4)
+    const centers: [number, number][] = []
+    for (let c = 0; c < clumps; c++) centers.push([moteRng(), 0.32 + moteRng() * 0.58])
     const moteCount = Math.max(24, Math.floor((grid.cols * grid.rows) / 160))
     for (let i = 0; i < moteCount; i++) {
+      const center = centers[i % clumps]
+      const stray = chance(moteRng, 0.22)
+      const spread = stray ? 0.6 : range(moteRng, 0.04, 0.09)
+      const x = stray ? moteRng() : clamp(center[0] + (moteRng() - 0.5) * 2 * spread, 0.02, 0.98)
+      const y = stray ? range(moteRng, 0.3, 0.96) : clamp(center[1] + (moteRng() - 0.5) * 1.4 * spread, 0.28, 0.96)
       motes.push({
-        x: Math.random(),
-        y: 0.28 + Math.random() * 0.68,
-        vx: 0.015 + Math.random() * 0.03,
-        vy: (Math.random() - 0.5) * 0.014,
-        phase: Math.random() * Math.PI * 2,
-        ch: Math.random() > 0.6 ? '*' : '.',
+        x,
+        y,
+        vx: range(moteRng, 0.015, 0.045),
+        vy: range(moteRng, -0.007, 0.007),
+        phase: moteRng() * TAU,
+        ch: chance(moteRng, 0.4) ? '*' : '.',
       })
     }
 
+    // 天气：密度与静场都随机（冬天的雪可以几乎停），字形在渲染时从当季池里挑
+    const weatherRng = stream(seedValue, 'weather')
     weather.length = 0
-    const weatherCount = Math.max(40, Math.floor((grid.cols * grid.rows) / 95))
+    const still = chance(weatherRng, 0.12)
+    const intensity = still ? range(weatherRng, 0.05, 0.15) : range(weatherRng, 0.45, 1.2)
+    const weatherCount = Math.max(8, Math.floor(((grid.cols * grid.rows) / 95) * intensity))
     for (let i = 0; i < weatherCount; i++) {
       weather.push({
-        x: Math.random(),
-        y: Math.random(),
-        speed: 0.65 + Math.random() * 0.85,
-        phase: Math.random() * Math.PI * 2,
-        ch: Math.random() > 0.5 ? '*' : '.',
+        x: weatherRng(),
+        y: weatherRng(),
+        speed: range(weatherRng, 0.65, 1.5),
+        phase: weatherRng() * TAU,
+        r: weatherRng(),
       })
     }
 
@@ -168,15 +324,46 @@ export function createEntities(): Entities {
     ripples.length = 0
   }
 
-  function addRipple(nx: number, ny: number, strength?: number) {
-    ripples.push({ x: nx, y: ny, radius: 0.01, speed: 0.38, strength: strength || 1, life: 1 })
-    if (ripples.length > 8) ripples.shift()
+  /**
+   * 一次点击 = 一串波：1~3 个同心环，外圈更慢、更淡。
+   * 落点、带宽、椭圆度、角向相位都在点下时随机一次——
+   * 于是同一个位置连点两下，水纹也不会一模一样。
+   */
+  function addRipple(nx: number, ny: number, strength = 1, rings?: number) {
+    // 落点抖半格到一格：点击的坐标是连续的，写字的人不会每次正好点在格心上
+    const cx = clamp(nx + (Math.random() - 0.5) * 0.012, 0, 1)
+    const cy = clamp(ny + (Math.random() - 0.5) * 0.012, 0, 1)
+    const ringCount = rings ?? 1 + Math.floor(Math.random() * 3)
+    for (let i = 0; i < ringCount; i++) {
+      ripples.push({
+        x: cx,
+        y: cy,
+        // 外圈已经是「先出发的那道波」，出生半径就得往外挪，否则看起来像三个环同时起步
+        radius: 0.004 + Math.random() * 0.014 + i * 0.032,
+        speed: range(Math.random, 0.22, 0.56) * Math.pow(0.86, i),
+        strength: strength * range(Math.random, 0.9, 1.6) * Math.pow(0.6, i),
+        decay: range(Math.random, 0.3, 0.55),
+        life: 1,
+        band: persona.band * range(Math.random, 0.8, 1.2),
+        ecc: persona.ecc * range(Math.random, 0.95, 1.05),
+        // 角向频率：一半跟屏幕性格、一半当场抖，环才不会每次碎在同一个角度
+        angK: persona.angK + range(Math.random, -0.8, 0.8),
+        phase: Math.random() * TAU,
+      })
+    }
+    // 槽位有限：多环会挤，直接丢最老的那一圈
+    while (ripples.length > MAX_RIPPLES) ripples.shift()
+  }
+
+  /** 田里自己起的一圈：位置随机、比点击柔和，只铺 1~2 道波 */
+  function spawnAutoRipple() {
+    addRipple(range(Math.random, 0.08, 0.92), range(Math.random, 0.44, 0.94), range(Math.random, 0.45, 0.8), int(Math.random, 1, 2))
   }
 
   function spawnDisturbed(nx: number, ny: number, count: number, windSpeed: number) {
     if (ny < 0.34) return
     for (let i = 0; i < count; i++) {
-      const angle = Math.random() * Math.PI * 2
+      const angle = Math.random() * TAU
       const spd = 0.03 + Math.random() * 0.09
       disturbed.push({
         x: nx + (Math.random() - 0.5) * 0.03,
@@ -190,13 +377,46 @@ export function createEntities(): Entities {
     if (disturbed.length > 90) disturbed.splice(0, disturbed.length - 90)
   }
 
+  /** 一群鸟：1~5 只，V 字编队，方向、高度、速度都随机 */
+  function spawnFlock() {
+    if (birds.length >= MAX_BIRDS) return
+    const count = int(evRng, 1, 5)
+    const dir = chance(evRng, 0.5) ? 1 : -1
+    const y0 = range(evRng, 0.08, 0.23)
+    const speed = range(evRng, 0.032, 0.062)
+    const spacing = range(evRng, 0.024, 0.045)
+    for (let i = 0; i < count; i++) {
+      const rank = Math.ceil(i / 2)
+      const side = i % 2 === 1 ? 1 : -1
+      birds.push({
+        x: (dir > 0 ? -0.06 : 1.06) - dir * rank * spacing,
+        y: clamp(y0 + rank * 0.018 + side * 0.004, 0.04, 0.3),
+        speed,
+        phase: range(evRng, 0, TAU),
+        dir,
+      })
+    }
+  }
+
+  function spawnMeteor() {
+    if (meteors.length >= MAX_METEORS) return
+    const dir = chance(evRng, 0.5) ? 1 : -1
+    meteors.push({
+      x: range(evRng, 0.12, 0.88),
+      y: range(evRng, 0.01, 0.12),
+      vx: dir * range(evRng, 0.2, 0.32),
+      vy: range(evRng, 0.13, 0.24),
+      life: 1,
+    })
+  }
+
   function update(dt: number, ctx: EntityUpdateCtx) {
     turbineAngle += dt * ctx.windSpeed * ctx.palette.windMul * 2.1
 
     for (let i = ripples.length - 1; i >= 0; i--) {
       const rp = ripples[i]
       rp.radius += rp.speed * dt
-      rp.life -= dt * 0.42
+      rp.life -= dt * rp.decay
       if (rp.life <= 0) ripples.splice(i, 1)
     }
 
@@ -246,13 +466,20 @@ export function createEntities(): Entities {
       }
     }
 
-    for (const b of birds) {
-      b.x += b.speed * dt
+    // 鸟：飞过就散场，下一群由低频随机事件投放（不再固定三只永远在天上）
+    for (let i = birds.length - 1; i >= 0; i--) {
+      const b = birds[i]
+      b.x += b.speed * b.dir * dt
       b.y += Math.sin(ctx.time * 1.3 + b.phase) * 0.008 * dt
-      if (b.x > 1.15) {
-        b.x = -0.15 - Math.random() * 0.3
-        b.y = 0.08 + Math.random() * 0.18
-      }
+      if (b.x < -0.25 || b.x > 1.25) birds.splice(i, 1)
+    }
+
+    for (let i = meteors.length - 1; i >= 0; i--) {
+      const mt = meteors[i]
+      mt.x += mt.vx * dt
+      mt.y += mt.vy * dt
+      mt.life -= dt * 0.78
+      if (mt.life <= 0 || mt.y > 0.5) meteors.splice(i, 1)
     }
   }
 
@@ -378,7 +605,7 @@ export function createEntities(): Entities {
     push(out, hubCol, hubRow, gHub, towerMain, 1)
   }
 
-  // 星、星座、鸟、天气、萤火：麦田之后画，永远在最上层
+  // 星、星座、流星、鸟、天气、萤火：麦田之后画，永远在最上层
   function collectFront(ctx: RenderCtx, out: number[]) {
     const { grid, palette, stops, atlasIndex, time } = ctx
     const { cols, rows, horizonRow } = grid
@@ -395,11 +622,11 @@ export function createEntities(): Entities {
       }
 
       if (palette.starAlpha > 0.45) {
-        for (let k = 0; k < CONSTELLATIONS.length; k++) {
-          const con = CONSTELLATIONS[k]
+        for (let k = 0; k < constellations.length; k++) {
+          const con = constellations[k]
           for (const [ia, ib] of con.links) {
-            const a = con.stars[ia]
-            const b = con.stars[ib]
+            const a = con.pts[ia]
+            const b = con.pts[ib]
             const steps = 6
             for (let s = 1; s < steps; s++) {
               const lx = a[0] + (b[0] - a[0]) * (s / steps)
@@ -409,8 +636,8 @@ export function createEntities(): Entities {
               push(out, col, row, atlasIndex['·'], mixColor(bgAt(row), palette.celestialGlow, palette.starAlpha * 0.32), 1)
             }
           }
-          for (let s = 0; s < con.stars.length; s++) {
-            const st = con.stars[s]
+          for (let s = 0; s < con.pts.length; s++) {
+            const st = con.pts[s]
             const pulse = 0.65 + 0.35 * Math.sin(time * 2 + s + k)
             const row = Math.floor(st[1] * rows)
             push(
@@ -424,6 +651,38 @@ export function createEntities(): Entities {
           }
         }
       }
+
+      // 流星：一条往速度反方向退的短尾，头一颗最亮、尾巴渐暗。
+      // 单独的细笔画在夜空里太容易看丢，所以头部先用粗笔画铺一层光晕，
+      // 再盖一颗实心 '@'——和风机叶片柔光是同一个招。
+      for (const mt of meteors) {
+        const life = clamp(mt.life, 0, 1)
+        const len = Math.hypot(mt.vx, mt.vy) || 1
+        const dx = mt.vx / len
+        const dy = mt.vy / len
+        const bin = strokeBinForAngle(Math.atan2(mt.vy, mt.vx))
+        const headTint = mixColor(palette.celestialGlow, [255, 255, 255], 0.86)
+        const trailTint = mixColor(palette.celestialColor, [255, 255, 255], 0.72)
+        const trail = 14
+        for (let i = 0; i < trail; i++) {
+          const x = mt.x - dx * i * 0.012
+          const y = mt.y - dy * i * 0.012
+          const col = Math.floor(x * cols)
+          const row = Math.floor(y * rows)
+          if (row < 0 || row >= horizonRow - 1 || col < 0 || col >= cols) continue
+          if (i === 0) {
+            const headA = 0.55 + 0.45 * life
+            push(out, col, row, ctx.strokeBase + 3 * 8 + bin, mixColor(bgAt(row), headTint, life * 0.85), 1)
+            push(out, col, row, atlasIndex['@'], scale(mixColor(bgAt(row), headTint, headA), 1.3), 1)
+            continue
+          }
+          // 尾巴前段留两颗亮子，再往后退成斜线，最后几颗基本只剩一点余光
+          const a = life * (1 - (i / trail) * 0.7)
+          if (a <= 0.04) continue
+          const ch = i < 3 ? '*' : dx > 0 ? '/' : '\\'
+          push(out, col, row, atlasIndex[ch], mixColor(bgAt(row), trailTint, a), i < 3 ? 1 : 0)
+        }
+      }
     }
 
     for (const b of birds) {
@@ -435,20 +694,13 @@ export function createEntities(): Entities {
 
     const type = ctx.season.weatherType
     if (type !== 'firefly') {
-      for (let i = 0; i < weather.length; i++) {
-        const wp = weather[i]
-        let ch = '.'
-        let alpha = 0.75
-        if (type === 'rain') {
-          ch = '/'
-          alpha = 0.45
-        } else if (type === 'leaves') {
-          ch = i % 2 === 0 ? '~' : 'c'
-          alpha = 0.82
-        } else if (type === 'snow') {
-          ch = wp.ch
-          alpha = 0.85
-        }
+      const pool = WEATHER_CHARS[type]
+      let alpha = 0.75
+      if (type === 'rain') alpha = 0.45
+      else if (type === 'leaves') alpha = 0.82
+      else if (type === 'snow') alpha = 0.85
+      for (const wp of weather) {
+        const ch = pool[Math.min(pool.length - 1, Math.floor(wp.r * pool.length))]
         const col = Math.floor(wp.x * cols)
         const row = Math.floor(wp.y * rows)
         if (row < 0 || row >= rows) continue
@@ -473,10 +725,14 @@ export function createEntities(): Entities {
   }
 
   return {
+    setSeed,
     init,
     update,
     addRipple,
+    spawnAutoRipple,
     spawnDisturbed,
+    spawnFlock,
+    spawnMeteor,
     collectCelestial,
     collectTurbine,
     collectFront,

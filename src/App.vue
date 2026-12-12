@@ -48,6 +48,11 @@ onUnmounted(() => {
   window.__anemoi = undefined
 })
 
+// 重新洗牌：换一屏（星星 / 云 / 远山 / 草簇纹路 / 星座 / 鸟群都重新抽）
+function reshuffle() {
+  engine?.reshuffle()
+}
+
 watch(foreground, (on) => {
   if (!engine) return
   if (on) engine.start()
@@ -103,6 +108,7 @@ watch(
     :auto-hour="autoHour"
     :today="today"
     @hide="settings.hidden = true"
+    @reshuffle="reshuffle"
   />
 
   <FabButton @show="settings.hidden = false" />

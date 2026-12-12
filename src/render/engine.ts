@@ -13,6 +13,7 @@ import type { SpriteLayer } from './sprites'
 import { makeAsciiPass } from './ascii'
 import type { AsciiPass } from './ascii'
 import { createEntities, celestialArc } from './entities'
+import { MAX_RIPPLES } from './glsl'
 import type { Entities } from './entities'
 import {
   SEASONS,
@@ -24,10 +25,14 @@ import {
   lightAt,
   mixColor,
   lerp,
+  clamp,
+  smoothstep01,
 } from '../state/palette'
 import type { Palette, RGB, Season, SeasonKey } from '../state/palette'
 import { clockHour } from '../state/auto'
 import { GOLDEN_MINOR } from './framing'
+import { TAU, chance, int, randomSeed, range, resolveSeed, stream } from './random'
+import type { Rng } from './random'
 import type { CelestialMode, LightSetting } from '../state/config'
 import type { GlyphIndex, Grid, RenderCtx } from './types'
 
@@ -64,7 +69,11 @@ function makeUniforms(atlas: Atlas) {
     uStiff: { value: 1 },
     uSparsity: { value: 0.06 },
     uPointer: { value: new THREE.Vector4(-1, -1, 0, 0) },
-    uRipples: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 0, 0)) },
+    uRipples: { value: Array.from({ length: MAX_RIPPLES }, () => new THREE.Vector4(0, 0, 0, 0)) },
+    // 每个环的形态：x: 带宽, y: 纵向压缩, z: 角向频率, w: 角向相位
+    uRippleShape: { value: Array.from({ length: MAX_RIPPLES }, () => new THREE.Vector4(0.09, 0.72, 3.2, 0)) },
+    // 角向扰动强度：每屏的「涟漪性格」之一，由 setSeed 写
+    uRippleAngle: { value: 0.22 },
     uRippleCount: { value: 0 },
     uStops: { value: Array.from({ length: 8 }, () => new THREE.Vector3()) },
     uHorizonGlow: { value: new THREE.Vector3(1, 1, 1) },
@@ -75,15 +84,19 @@ function makeUniforms(atlas: Atlas) {
     uCelestialTint: { value: new THREE.Vector3(1, 0.94, 0.8) },
     uExposure: { value: 1 },
     uCloudColor: { value: new THREE.Vector3(1, 1, 1) },
-    // 云的随机种子：每次打开页面换一套云型（阈值也抖一点，云量随之变化）
-    uCloudSeed: {
-      value: new THREE.Vector3(Math.random() * 64, Math.random() * 64, Math.random()),
-    },
+    // 云 / 远山 / 麦田的种子：由 setSeed() 写，换一屏才变（resize 不会重洗）
+    uCloudSeed: { value: new THREE.Vector3(17, 41, 0.5) },
+    uHillSeed: { value: new THREE.Vector4(7.2, 0.6, 15, -1.2) },
+    uHillAmp: { value: 1.3 },
+    uHillBase: { value: 1.54 },
+    uFieldSeed: { value: new THREE.Vector3(3, 5, 0.5) },
     uHillColor: { value: new THREE.Vector3(0.2, 0.2, 0.2) },
     uWheatShadow: { value: new THREE.Vector3(0.2, 0.1, 0.05) },
     uWheatBase: { value: new THREE.Vector3(0.8, 0.5, 0.2) },
     uWheatCrest: { value: new THREE.Vector3(1, 0.9, 0.5) },
     uWheatLight: { value: new THREE.Vector3(1, 0.95, 0.8) },
+    // 涟漪是否要「反相」成阴影环（冬雪亮底上唯一能读出对比度的方向）
+    uRippleShade: { value: 0 },
     uCloudG: { value: [0, 0, 0, 0, 0, 0] },
     uHillTopA: { value: 0 },
     uHillTopB: { value: 0 },
@@ -146,8 +159,18 @@ export class AnemoiEngine {
   rafId: number
   backList: number[]
   frontList: number[]
+  /** 这一屏的种子：决定云型、远山、草簇纹路、星座、鸟的编队…… */
+  seed: number
   private _atlasKey: string
   private _cleanup: () => void
+  // 低频随机事件：流星 / 鸟群 / 阵风
+  private _evRng: Rng
+  private _eventTimer: number
+  private _gust: number
+  // 自动涟漪：不在事件表里，频率高得多
+  private _rippleTimer: number
+  // 草地稀疏度的种子扰动（秋季不该每屏都一样密）
+  private _sparsityJitter: number
   // 光影：时刻自己缓动，调色板由时刻算出来；换季另有一套淡入
   private _targetHour: number
   private _paletteHour: number
@@ -232,10 +255,66 @@ export class AnemoiEngine {
     this.cssH = 1
     this._cleanup = () => {}
 
+    this.seed = 0
+    this._evRng = stream(0, 'events')
+    this._eventTimer = 0
+    this._rippleTimer = 0
+    this._gust = 0
+    this._sparsityJitter = 1
+
     this.applyGlyphs()
     this.applyPaletteUniforms()
     this.resize()
+    this.setSeed(resolveSeed())
     this.bindEvents()
+  }
+
+  /* ---------------- 种子 ---------------- */
+
+  /**
+   * 换一屏：重置云 / 远山 / 草簇的种子与全部实体。
+   * resize 不经过这里，所以拖窗口不会把星星、鸟和山的形状重洗一遍。
+   */
+  setSeed(seed: number) {
+    this.seed = seed >>> 0
+
+    // 天空：云型 + 云量阈值 + 远山的主频 / 相位 / 峰高
+    const skyRng = stream(this.seed, 'sky')
+    this.U.uCloudSeed.value.set(skyRng() * 64, skyRng() * 64, skyRng())
+    // 十次里有一次是几乎躺平的矮山，其余是起伏正常的远山
+    const hillAmp = chance(skyRng, 0.1) ? range(skyRng, 0.3, 0.5) : range(skyRng, 0.9, 1.6)
+    this.U.uHillAmp.value = hillAmp
+    // 基准高度跟着峰高缩放：矮山才会真的矮下去，而不是浮在地平线上方两行
+    this.U.uHillBase.value = 0.5 + hillAmp * 0.8
+    this.U.uHillSeed.value.set(
+      range(skyRng, 5.5, 9.0),
+      range(skyRng, 0, TAU),
+      range(skyRng, 12, 19),
+      range(skyRng, 0, TAU),
+    )
+
+    // 麦田：哈希域偏移 + 草簇相位 + 稀疏度 ±10%
+    const fieldRng = stream(this.seed, 'field')
+    this.U.uFieldSeed.value.set(fieldRng() * 64, fieldRng() * 64, fieldRng())
+    this._sparsityJitter = range(fieldRng, 0.9, 1.1)
+    this.U.uSparsity.value = this.palette.sparsity * this._sparsityJitter
+
+    // 涟漪不是「点击一下 = 一个圆环」：一串波的形状由种子定下这一屏的性格
+    const persona = this.entities.setSeed(this.seed)
+    this.entities.init(this.grid)
+    this.U.uRippleAngle.value = persona.angleGain
+
+    // 低频随机事件：开场几秒后就来第一件，之后 25~85 秒一次
+    this._evRng = stream(this.seed, 'events')
+    this._eventTimer = range(this._evRng, 5, 14)
+    // 自动涟漪比「惊喜」勤得多：无人交互时，田里也一直有水纹自己散开
+    this._rippleTimer = range(this._evRng, 6, 16)
+    this._gust = 0
+  }
+
+  /** 换一屏（面板上的「重新洗牌」） */
+  reshuffle() {
+    this.setSeed(randomSeed())
   }
 
   /* ---------------- 布局 ---------------- */
@@ -362,7 +441,11 @@ export class AnemoiEngine {
     this.U.uWheatBase.value.set(p.wheatBase[0] / 255, p.wheatBase[1] / 255, p.wheatBase[2] / 255)
     this.U.uWheatCrest.value.set(p.wheatCrest[0] / 255, p.wheatCrest[1] / 255, p.wheatCrest[2] / 255)
     this.U.uWheatLight.value.set(p.wheatLight[0] / 255, p.wheatLight[1] / 255, p.wheatLight[2] / 255)
-    this.U.uSparsity.value = p.sparsity
+    // 地面亮到接近纯白（冬雪）时，涟漪提亮是没有余量的：改成往阴影里压。
+    // 阈值放在 0.6~0.9 之间：秋天的暗金底、春夏的绿底都不变，只有雪地会翻过来。
+    const baseLum = (0.299 * p.wheatBase[0] + 0.587 * p.wheatBase[1] + 0.114 * p.wheatBase[2]) / 255
+    this.U.uRippleShade.value = smoothstep01(clamp((baseLum - 0.6) / 0.3, 0, 1))
+    this.U.uSparsity.value = p.sparsity * this._sparsityJitter
     this.U.uWindMul.value = p.windMul
     this.U.uAmpMul.value = p.ampMul
     this.U.uStiff.value = p.stiffness
@@ -461,6 +544,35 @@ export class AnemoiEngine {
     }
   }
 
+  /* ---------------- 低频随机事件 ---------------- */
+
+  /**
+   * 每 25~85 秒掷一次：夜里可能是流星，其余时候可能是鸟群飞过，
+   * 风不小的时候也可能只是一阵风（`_gust` 指数衰减，约 2.5 秒收回去）。
+   * 事件只在 fps 的 step 上走，暂停时不会凭空发作。
+   */
+  private updateEvents(step: number) {
+    if (step <= 0) return
+    this._gust *= Math.exp(-step / 2.4)
+
+    // 自动涟漪：田里自己起一圈。比「惊喜事件」勤很多，画面在没人动的时候也一直有动静
+    this._rippleTimer -= step
+    if (this._rippleTimer <= 0) {
+      this._rippleTimer = range(this._evRng, 8, 24)
+      this.entities.spawnAutoRipple()
+    }
+
+    this._eventTimer -= step
+    if (this._eventTimer > 0) return
+    this._eventTimer = range(this._evRng, 25, 85)
+
+    const night = this.palette.starAlpha > 0.45
+    const roll = this._evRng()
+    if (night && roll < 0.4) this.entities.spawnMeteor()
+    else if (roll < 0.78) this.entities.spawnFlock()
+    else if (Math.abs(this.windSpeed) > 0.12) this._gust = 1
+  }
+
   /* ---------------- 交互 ---------------- */
 
   setWindSpeed(v: number) {
@@ -516,8 +628,14 @@ export class AnemoiEngine {
     this.pointer.x = nx
     this.pointer.y = ny
     this.pointer.active = true
-    this.entities.addRipple(nx, ny, 1.3)
-    this.entities.spawnDisturbed(nx, ny, 8, this.windSpeed)
+    // 一次点击就是一串波：环数、速度、亮度、水纹形态都在这里随机（1.1 是基准强度）
+    this.entities.addRipple(nx, ny, 1.1)
+    // 溅起的草粒也随机：4~10 颗，不再是固定 8 颗
+    this.entities.spawnDisturbed(nx, ny, int(Math.random, 4, 10), this.windSpeed)
+    // 点天空才掉一颗流星（点在田里只留涟漪）；白天星体层几乎不存在，划过去也看不见，
+    // 所以只在夜里响应。鸟群只由低频随机事件投放，不再由点击触发。
+    const skyBottom = this.grid.horizonRow / this.grid.rows
+    if (ny < skyBottom && this.palette.starAlpha > 0.45) this.entities.spawnMeteor()
   }
 
   bindEvents() {
@@ -574,16 +692,19 @@ export class AnemoiEngine {
     this.updateLighting(dt)
 
     this.pointer.vx *= 0.88
+    // 阵风：风力的短时加成，草、风机、云、萤火会被一起推一把
+    const wind = this.windSpeed * (1 + this._gust * 0.55)
+    this.updateEvents(step)
     const p = this.palette
     this.entities.update(step, {
       time: this.time,
-      windSpeed: this.windSpeed,
+      windSpeed: wind,
       palette: p,
       season: this.season,
     })
 
     this.U.uTime.value = this.time
-    this.U.uWindSpeed.value = this.windSpeed
+    this.U.uWindSpeed.value = wind
     this.U.uWaveAmp.value = this.waveAmp
 
     const ptr = this.U.uPointer.value
@@ -594,10 +715,17 @@ export class AnemoiEngine {
     }
 
     const ripples = this.entities.ripples
-    const count = Math.min(ripples.length, 8)
+    const count = Math.min(ripples.length, MAX_RIPPLES)
+    const windPull = Math.min(1, Math.abs(wind) * 0.5)
     for (let i = 0; i < count; i++) {
       const rp = ripples[i]
-      this.U.uRipples.value[i].set(rp.x, rp.y, rp.radius, rp.life * rp.strength * 1.45)
+      // 点亮曲线：出生即亮、中段最亮、末段收回。
+      // 原来是随 life 线性变暗，环到最后会突然变薄消失。
+      const progress = 1 - clamp(rp.life, 0, 1)
+      const flick = Math.pow(Math.sin(Math.PI * progress), 0.6)
+      this.U.uRipples.value[i].set(rp.x, rp.y, rp.radius, flick * rp.strength * 1.45)
+      // 环被风抹得再扁一点：风越大，水纹沿视线方向越压
+      this.U.uRippleShape.value[i].set(rp.band, rp.ecc * (1 - 0.08 * windPull), rp.angK, rp.phase)
     }
     this.U.uRippleCount.value = count
 
