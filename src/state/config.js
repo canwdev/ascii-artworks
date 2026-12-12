@@ -1,58 +1,46 @@
-import { reactive, watch } from 'vue'
-import { SEASONS, LIGHTS, clamp } from './palette.js'
+// 全部设置用 vueuse 的 useStorage 以「一个对象」持久化。
+// 旧版（v1）是分散的 seasonKey / lightKey 字段，这里做一次性迁移。
 
-const STORAGE_KEY = 'ascii_wheat_wallpaper_config_v1'
+import { useStorage } from '@vueuse/core'
 
-export const settings = reactive({
-  seasonKey: 'autumn',
-  lightKey: 'pinkdusk',
+const STORAGE_KEY = 'anemoi.config.v2'
+const LEGACY_KEY = 'ascii_wheat_wallpaper_config_v1'
+
+export const DEFAULT_SETTINGS = {
+  season: 'auto', // auto | spring | summer | autumn | winter
+  light: 'auto', // auto | noon | midday | pinkdusk | sunset | night
   windSpeed: 1.0,
   waveAmp: 1.1,
   fontSize: 14,
   paused: false,
-  hudHidden: false,
+  hidden: false,
+  panelPos: null, // { x, y } 像素；null 表示默认位置（底部居中）
+  fabPos: null, // { x, y } 像素；null 表示贴右边、距底部 20%
+}
+
+export const settings = useStorage(STORAGE_KEY, { ...DEFAULT_SETTINGS }, localStorage, {
+  mergeDefaults: true,
 })
 
-export function loadConfig() {
+// 首次运行时，尽量继承原版留下的季节 / 光影 / 滑杆
+function migrateLegacy() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    if (localStorage.getItem(STORAGE_KEY)) return
+    const raw = localStorage.getItem(LEGACY_KEY)
     if (!raw) return
-    const cfg = JSON.parse(raw)
-    if (cfg && typeof cfg === 'object') {
-      if (cfg.seasonKey && SEASONS[cfg.seasonKey]) settings.seasonKey = cfg.seasonKey
-      if (cfg.lightKey && LIGHTS[cfg.lightKey]) settings.lightKey = cfg.lightKey
-      if (typeof cfg.windSpeed === 'number' && !Number.isNaN(cfg.windSpeed)) {
-        settings.windSpeed = clamp(cfg.windSpeed, 0.2, 2.8)
-      }
-      if (typeof cfg.waveAmp === 'number' && !Number.isNaN(cfg.waveAmp)) {
-        settings.waveAmp = clamp(cfg.waveAmp, 0.3, 2.2)
-      }
-      if (typeof cfg.fontSize === 'number' && !Number.isNaN(cfg.fontSize)) {
-        settings.fontSize = Math.round(clamp(cfg.fontSize, 11, 20))
-      }
-      if (typeof cfg.hudHidden === 'boolean') settings.hudHidden = cfg.hudHidden
-    }
+    const old = JSON.parse(raw)
+    if (!old || typeof old !== 'object') return
+    const next = { ...settings.value }
+    if (old.seasonKey) next.season = old.seasonKey
+    if (old.lightKey) next.light = old.lightKey
+    if (typeof old.windSpeed === 'number') next.windSpeed = old.windSpeed
+    if (typeof old.waveAmp === 'number') next.waveAmp = old.waveAmp
+    if (typeof old.fontSize === 'number') next.fontSize = old.fontSize
+    if (typeof old.hudHidden === 'boolean') next.hidden = old.hudHidden
+    settings.value = next
   } catch (e) {
-    /* 忽略损坏的本地配置 */
+    /* 本地存储损坏时退回默认值 */
   }
 }
 
-export function saveConfig() {
-  try {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        seasonKey: settings.seasonKey,
-        lightKey: settings.lightKey,
-        windSpeed: settings.windSpeed,
-        waveAmp: settings.waveAmp,
-        fontSize: settings.fontSize,
-        hudHidden: settings.hudHidden,
-      }),
-    )
-  } catch (e) {
-    /* 隐私模式下写入会失败，忽略 */
-  }
-}
-
-watch(settings, saveConfig, { deep: true })
+migrateLegacy()

@@ -60,9 +60,12 @@ bun run build    # 产出单文件 dist/index.html（Vue + three 全部内联，
 ```
 index.html                 Vite 入口
 src/main.js                createApp
-src/App.vue                canvas + HUD（季节 / 光影 / 滑杆 / 暂停 / 全屏 / 收起）
+src/App.vue                canvas + 自动模式解析 + 滑杆/暂停的引擎联动
+src/components/HudPanel.vue   竖版可拖拽面板：季节 / 光影下拉、三条滑杆、暂停 / 收起
+src/components/FabButton.vue  收起后的贴边图标：半透明、hover 显现、可拖拽吸附
 src/state/palette.js       四季 × 五光位的调色板、渐变色标、1.5s 平滑过渡
-src/state/config.js        本地存储的上次设置（沿用原版 localStorage key）
+src/state/auto.js          「自动」模式：按月选季节、按时段选光影
+src/state/config.js        useStorage 单对象持久化（anemoi.config.v2，含旧版迁移）
 src/render/engine.js       渲染器、格子布局、uniform、帧循环、指针与涟漪
 src/render/glsl.js         共享 GLSL：噪声、风场、渐变
 src/render/atlas.js        字形图集（字符 + 8×4 笔画）
@@ -74,9 +77,24 @@ src/render/entities.js     星、星座、鸟、天气、萤火、风机的CPU�
 scripts/verify.mjs         无头冒烟测试：控制台报错 + 帧耗时 + 截图
 scripts/perf.mjs           原版/新版性能对照
 scripts/shots.mjs          默认 / 冬夜 / 涟漪 三态截图
+scripts/ui-check.mjs       面板拖拽 / 收起 / hover / 持久化回归
+scripts/fab-check.mjs      贴边图标的拖拽吸附与点击回归
 ```
 
 `window.__anemoi` 暴露了引擎实例，方便在控制台里调参（`__anemoi.setSeason('winter')` 等）。
+
+## 控制面板
+
+竖版极简，按住顶部三个小点即可拖动，位置记在本地；收起后变成一个**无文案图标**：
+
+- 收起时**自动贴右边缘、垂直中心落在屏幕高度 80%**（距底部 20%），仍然可拖，松手吸附到最近的左右边
+- 平时半透明（0.55，带一点投影保证能看见），hover 变到完全不透明
+- 季节 / 光影都是下拉，都带「自动」：
+  - 季节按月份（3–5 春、6–8 夏、9–11 秋、12–2 冬）
+  - 光影按时段（5–9 清晨、9–16 午后、16–19 晚霞、19–21 落日、21–5 星夜）
+  - `useNow(30s)` 驱动，跨过整点 / 换月会自动切过去，带原来那 1.5s 渐变
+
+所有设置（含面板与图标位置、收起状态）都在 `anemoi.config.v2` 这一个对象里，由 `useStorage` 托管；首次运行会把旧版 `ascii_wheat_wallpaper_config_v1` 的季节 / 光影 / 滑杆迁移过来。
 
 ## 视觉对齐
 

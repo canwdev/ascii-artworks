@@ -69,14 +69,16 @@ export function buildAtlas({ tileW = 9, tileH = 16, fontPx = 14 } = {}) {
   const ctx = canvas.getContext('2d')
   ctx.clearRect(0, 0, atlasW, atlasH)
   ctx.fillStyle = '#fff'
-  ctx.textAlign = 'center'
+  ctx.textAlign = 'left'
   ctx.textBaseline = 'top'
   ctx.font = `${Math.round(fontPx)}px ${FONT_STACK}`
 
+  // 落点必须落在整数像素上：半像素偏移会让 14px 的字在画布里被横向抹成 2px 灰边
   const topInset = Math.max(0, Math.round(tileH * 0.06))
   CHARS.forEach((ch, i) => {
     const ox = i * pitch + PAD
-    ctx.fillText(ch, ox + tileW / 2, PAD + topInset)
+    const advance = ctx.measureText(ch).width
+    ctx.fillText(ch, ox + Math.round((tileW - advance) / 2), PAD + topInset)
   })
 
   for (let w = 0; w < WEIGHTS; w++) {
