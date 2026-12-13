@@ -1,56 +1,28 @@
 {
-  "title": "anemoi · 麦田",
+  "contentrating": "Everyone",
   "description": "四季 × 光影，风从字符之间穿过。光影按真实时间连续渐变，自动换季。灵感来自 Key 社视觉小说 anemoi。",
   "file": "index.html",
-  "type": "web",
-  "version": 0,
-  "contentrating": "Everyone",
-  "preview": "preview.gif",
-  "tags": [
-    "Nature",
-    "Abstract"
-  ],
   "general": {
     "properties": {
-      "schemecolor": {
-        "order": 0,
-        "text": "ui_browse_properties_scheme_color",
-        "type": "color",
-        "value": "0 0 0"
+      "hour": {
+        "index": 2,
+        "max": 24,
+        "min": 0,
+        "order": 102,
+        "step": 0.1,
+        "text": "时刻",
+        "type": "slider",
+        "value": 17.2
       },
-      "season": {
-        "order": 10,
-        "text": "季节",
-        "type": "combo",
-        "value": "0",
-        "options": [
-          {
-            "label": "自动",
-            "value": "0"
-          },
-          {
-            "label": "春",
-            "value": "1"
-          },
-          {
-            "label": "夏",
-            "value": "2"
-          },
-          {
-            "label": "秋",
-            "value": "3"
-          },
-          {
-            "label": "冬",
-            "value": "4"
-          }
-        ]
+      "hudEnabled": {
+        "index": 3,
+        "order": 103,
+        "text": "启用控制面板",
+        "type": "bool",
+        "value": true
       },
       "light": {
-        "order": 11,
-        "text": "光影",
-        "type": "combo",
-        "value": "0",
+        "index": 1,
         "options": [
           {
             "label": "自动",
@@ -80,23 +52,56 @@
             "label": "手动",
             "value": "6"
           }
-        ]
+        ],
+        "order": 101,
+        "text": "光影",
+        "type": "combo",
+        "value": "0"
       },
-      "hour": {
-        "order": 12,
-        "text": "时刻",
-        "type": "slider",
-        "value": 17.2,
-        "min": 0,
-        "max": 24,
-        "step": 0.1
+      "schemecolor": {
+        "order": 0,
+        "text": "ui_browse_properties_scheme_color",
+        "type": "color",
+        "value": "1 1 1"
       },
-      "hudEnabled": {
-        "order": 13,
-        "text": "启用控制面板",
-        "type": "bool",
-        "value": true
+      "season": {
+        "index": 0,
+        "options": [
+          {
+            "label": "自动",
+            "value": "0"
+          },
+          {
+            "label": "春",
+            "value": "1"
+          },
+          {
+            "label": "夏",
+            "value": "2"
+          },
+          {
+            "label": "秋",
+            "value": "3"
+          },
+          {
+            "label": "冬",
+            "value": "4"
+          }
+        ],
+        "order": 100,
+        "text": "季节",
+        "type": "combo",
+        "value": "0"
       }
     }
-  }
+  },
+  "preview": "preview.gif",
+  "ratingsex": "none",
+  "ratingviolence": "none",
+  "tags": ["Nature"],
+  "title": "anemoi · 麦田",
+  "type": "web",
+  "version": 1,
+  "workshopid": "3855376446",
+  "workshopurl": "steam://url/CommunityFilePage/3855376446"
 }
