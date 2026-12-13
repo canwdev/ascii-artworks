@@ -4,8 +4,8 @@
 // 这样 WE 与浏览器版共用同一条数据通路（settings 是唯一数据源），
 // 也不新增任何 localStorage key。属性声明在同目录的 public/project.json。
 
-import { settings, DPR_OPTIONS, FPS_OPTIONS } from './config'
-import type { CelestialMode, LightSetting, SeasonSetting } from './config'
+import { settings } from './config'
+import type { LightSetting, SeasonSetting } from './config'
 import { LIGHT_KEYS, SEASON_KEYS } from './palette'
 
 interface WeProperty {
@@ -78,35 +78,6 @@ function apply(properties: WeProperties) {
 
   const hour = toNumber(properties.hour?.value)
   if (hour !== null) next.hour = clamp(hour, 0, 23.98)
-
-  const wind = toNumber(properties.windSpeed?.value)
-  if (wind !== null) next.windSpeed = clamp(wind, -2.8, 2.8)
-
-  const amp = toNumber(properties.waveAmp?.value)
-  if (amp !== null) next.waveAmp = clamp(amp, 0.3, 2.2)
-
-  const fontSize = toNumber(properties.fontSize?.value)
-  if (fontSize !== null) next.fontSize = clamp(Math.round(fontSize), 6, 24)
-
-  const lens = toNumber(properties.lens?.value)
-  if (lens !== null) next.lens = clamp(lens, -0.4, 0.6)
-
-  if (properties.showTurbine) next.showTurbine = toBool(properties.showTurbine.value)
-
-  if (properties.celestial) {
-    const on: CelestialMode = toBool(properties.celestial.value) ? 'auto' : 'off'
-    next.celestial = on
-  }
-
-  if (properties.fpsCap) {
-    const i = Math.round(toNumber(properties.fpsCap.value) ?? 0)
-    next.fpsCap = FPS_OPTIONS[i] ?? 0
-  }
-
-  if (properties.renderScale) {
-    const i = Math.round(toNumber(properties.renderScale.value) ?? DPR_OPTIONS.length - 1)
-    next.maxDpr = DPR_OPTIONS[i] ?? 0
-  }
 
   // 启用控制面板：只决定面板与贴边齿轮存不存在，不会主动把面板弹出来
   if (properties.hudEnabled) next.hudEnabled = toBool(properties.hudEnabled.value)

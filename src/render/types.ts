@@ -28,6 +28,7 @@ export interface RenderCtx {
   windSpeed: number
   celestial: CelestialMode
   hour: number
+  turbineX: number
   cellW: number
   cellH: number
   w: number

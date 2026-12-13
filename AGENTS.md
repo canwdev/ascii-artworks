@@ -16,7 +16,7 @@
 | `bun run build` | 类型检查后产出 `dist/index.html`（单文件）+ `dist/favicon.png` |
 | `bun run preview:shot` | 用本机 Chrome + ffmpeg 重新生成 `public/preview.gif`（WE 动图封面） |
 
-默认帧率上限 30（`settings.fpsCap`）；开发模式下控制台 `__anemoi.setSpeed(N)` 可把时间轴加速（云的漂移、换季、日落几秒看完），正式构建里恒为 1。
+默认帧率上限 30（`settings.fpsCap`）；控制台 `__anemoi.setSpeed(N)` 可把时间轴加速（云的漂移、换季、日落几秒看完），`__anemoiReset()` 恢复默认设置。
 
 ## 结构
 

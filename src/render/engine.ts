@@ -30,7 +30,7 @@ import {
 } from '../state/palette'
 import type { Palette, RGB, Season, SeasonKey } from '../state/palette'
 import { clockHour } from '../state/auto'
-import { GOLDEN_MINOR } from './framing'
+import { GOLDEN, GOLDEN_MINOR } from './framing'
 import { TAU, chance, int, randomSeed, range, resolveSeed, stream } from './random'
 import type { Rng } from './random'
 import type { CelestialMode, LightSetting } from '../state/config'
@@ -155,6 +155,7 @@ export class AnemoiEngine {
   fontSize: number
   paused: boolean
   showTurbine: boolean
+  turbineX: number // 风机横向位置：0 = 最左，1 = 最右（默认是黄金分割线）
   hour: number // 实际渲染用的时刻：切挡位时会自己滑过去
   time: number
   dpr: number
@@ -166,7 +167,7 @@ export class AnemoiEngine {
   maxDpr: number
   /** 帧率上限：0 = 跟随刷新率 */
   fpsCap: number
-  /** 时间倍率：只给开发模式用（`?speed=` 或 `__anemoi.setSpeed()`），正式环境恒为 1 */
+  /** 时间倍率：控制台用（`?speed=` 或 `__anemoi.setSpeed()`），默认 1 */
   speed: number
 
   palette: Palette
@@ -235,6 +236,7 @@ export class AnemoiEngine {
     this.fontSize = 14
     this.paused = false
     this.showTurbine = true
+    this.turbineX = GOLDEN
     this.celestial = 'auto'
     this.hour = clockHour()
     this.time = 0
@@ -793,6 +795,12 @@ export class AnemoiEngine {
     this._dirty = true
   }
 
+  /** 风机横向位置（0..1）："要不要画"由 setShowTurbine 控制，这里只管摆在哪 */
+  setTurbineX(x: number) {
+    this.turbineX = Number.isFinite(x) ? clamp(x, 0, 1) : GOLDEN
+    this._dirty = true
+  }
+
   setCelestial(mode: CelestialMode) {
     this.celestial = mode || 'auto'
     this._dirty = true
@@ -1031,6 +1039,7 @@ export class AnemoiEngine {
       time: this.time,
       windSpeed: this.windSpeed,
       celestial: this.celestial,
+      turbineX: this.turbineX,
       hour: this.hour,
       cellW: this.cellW,
       cellH: this.cellH,

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // 面板脚本：拖拽 + 节流 resize 自适应
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, defineComponent, h, nextTick, onMounted, ref } from 'vue'
 import { useDraggable, useEventListener, useFullscreen, useThrottleFn } from '@vueuse/core'
 import { settings, DEFAULT_SETTINGS, DPR_OPTIONS, FPS_OPTIONS } from '../state/config'
+import type { Settings } from '../state/config'
 import { SEASONS, LIGHTS, LIGHT_HOURS, SEASON_KEYS, LIGHT_KEYS } from '../state/palette'
 import type { LightKey, SeasonKey } from '../state/palette'
 import { formatClock } from '../state/auto'
@@ -32,6 +33,80 @@ function onHour(e: Event) {
   settings.value.hour = Number((e.target as HTMLInputElement).value)
 }
 
+// 某一项是否偏离默认值。滑块给的浮点偶尔带 1e-17 级尾巴，数值容差比一下
+function differs<K extends keyof Settings>(key: K): boolean {
+  const value = settings.value[key]
+  const base = DEFAULT_SETTINGS[key]
+  if (typeof value === 'number' && typeof base === 'number') return Math.abs(value - base) > 1e-6
+  return value !== base
+}
+
+// 行尾重置按钮的显示条件；时刻只在手动模式下有意义，收起时不显示
+const dirty = computed(() => ({
+  season: differs('season'),
+  light: differs('light'),
+  hour: manual.value && differs('hour'),
+  windSpeed: differs('windSpeed'),
+  waveAmp: differs('waveAmp'),
+  fontSize: differs('fontSize'),
+  lens: differs('lens'),
+  showTurbine: differs('showTurbine'),
+  turbineX: differs('turbineX'),
+  celestial: differs('celestial'),
+  fpsCap: differs('fpsCap'),
+  maxDpr: differs('maxDpr'),
+}))
+
+function resetKey<K extends keyof Settings>(key: K) {
+  settings.value[key] = DEFAULT_SETTINGS[key]
+}
+
+// 行尾的重置按钮：该行偏离默认值才显示（位置始终占着，出现时行不会跳）
+const ResetBtn = defineComponent({
+  props: {
+    show: { type: Boolean, default: false },
+    label: { type: String, default: '' },
+  },
+  emits: ['reset'],
+  setup(props, { emit }) {
+    return () =>
+      h(
+        'button',
+        {
+          class: ['reset', { show: props.show }],
+          type: 'button',
+          title: `恢复默认${props.label}`,
+          'aria-label': `恢复默认${props.label}`,
+          tabindex: props.show ? 0 : -1,
+          onClick: (e: Event) => {
+            // 行是 <label>：不拦下来会连带把下拉 / 滑块也激活
+            e.preventDefault()
+            e.stopPropagation()
+            emit('reset')
+          },
+        },
+        [
+          h(
+            'svg',
+            {
+              viewBox: '0 0 16 16',
+              fill: 'none',
+              stroke: 'currentColor',
+              'stroke-width': 1.6,
+              'stroke-linecap': 'round',
+              'stroke-linejoin': 'round',
+              'aria-hidden': 'true',
+            },
+            [
+              h('path', { d: 'M13.2 8a5.2 5.2 0 1 1-1.52-3.68' }),
+              h('path', { d: 'M13.6 2v3.5H10.1' }),
+            ],
+          ),
+        ],
+      )
+  },
+})
+
 // 风力拉到 0 = 无风：草静止、风车停转、云不飘。标签也跟着变
 const calmWind = computed(() => Math.abs(settings.value.windSpeed) < 0.05)
 // 负值 = 向左吹（西风），正值 = 向右吹（东风）
@@ -42,7 +117,7 @@ const lensLabel = computed(() =>
   Math.abs(settings.value.lens) < 0.005 ? '畸变' : settings.value.lens > 0 ? '凹' : '凸',
 )
 
-// 帧率上限 / 渲染精度：档位与 WE 属性面板完全一致（映射表在 state/config.ts）
+// 帧率上限 / 渲染精度：档位映射表在 state/config.ts
 const FPS_LABELS = ['不限', '60', '45', '30', '24', '10', '5']
 
 // 「自动」实际会选中哪个 DPR：与 engine.resize() 里的公式保持一致（min(设备 DPR, 2)）。
@@ -112,12 +187,6 @@ function commit() {
   settings.value.panelPos = { x: Math.round(x.value), y: Math.round(y.value) }
 }
 
-// 恢复默认设置：保留面板 / 贴边图标的位置与当前的展开状态（点重置不应该把面板收起来）
-function resetSettings() {
-  const { panelPos, fabPos, hidden, hudEnabled } = settings.value
-  settings.value = { ...DEFAULT_SETTINGS, panelPos, fabPos, hidden, hudEnabled }
-}
-
 // resize 时把面板收回视口；节流 120ms，避免拖动窗口时每帧重排
 const handleResize = useThrottleFn(() => {
   // 换屏 / 改 Windows 缩放后 devicePixelRatio 会变，「自动」括号里的值要跟上
@@ -183,6 +252,7 @@ onMounted(async () => {
           <option v-for="key in SEASON_KEYS" :key="key" :value="key">{{ SEASONS[key].label }}</option>
         </select>
       </span>
+      <ResetBtn :show="dirty.season" label="季节" @reset="resetKey('season')" />
     </label>
 
     <label class="field">
@@ -191,9 +261,10 @@ onMounted(async () => {
         <select v-model="settings.light" aria-label="光影">
           <option value="auto">自动 · {{ LIGHTS[props.autoLightKey].label }}</option>
           <option value="manual">手动</option>
-          <option v-for="key in LIGHT_KEYS" :key="key" :value="key">{{ LIGHTS[key].label }}</option>
+          <option v-for="key in LIGHT_KEYS" :key="key" :value="key">{{ LIGHTS[key].label }} · {{ formatClock(LIGHT_HOURS[key]) }}</option>
         </select>
       </span>
+      <ResetBtn :show="dirty.light" label="光影" @reset="resetKey('light')" />
     </label>
 
     <label class="slider hour">
@@ -208,6 +279,7 @@ onMounted(async () => {
         aria-label="时刻（24 小时制）"
         @input="onHour"
       />
+      <ResetBtn :show="dirty.hour" label="时刻" @reset="resetKey('hour')" />
     </label>
 
     <div class="sep"></div>
@@ -222,43 +294,66 @@ onMounted(async () => {
         step="0.1"
         aria-label="风力（负值向左）"
       />
+      <ResetBtn :show="dirty.windSpeed" label="风力" @reset="resetKey('windSpeed')" />
     </label>
     <label class="slider">
       <span>波纹</span>
       <input v-model.number="settings.waveAmp" type="range" min="0.3" max="2.2" step="0.1" aria-label="波纹" />
+      <ResetBtn :show="dirty.waveAmp" label="波纹" @reset="resetKey('waveAmp')" />
     </label>
     <label class="slider">
       <span>密度</span>
       <input v-model.number="settings.fontSize" type="range" min="6" max="24" step="1" aria-label="密度" />
+      <ResetBtn :show="dirty.fontSize" label="密度" @reset="resetKey('fontSize')" />
     </label>
     <label class="slider">
       <span :title="lensLabel">{{ lensLabel }}</span>
       <input v-model.number="settings.lens" type="range" min="-0.4" max="0.6" step="0.01" aria-label="镜头畸变（左凸右凹）" />
+      <ResetBtn :show="dirty.lens" label="镜头畸变" @reset="resetKey('lens')" />
     </label>
 
     <div class="sep"></div>
 
-    <button
-      class="row-toggle"
-      type="button"
-      role="switch"
-      :aria-checked="settings.showTurbine"
-      @click="settings.showTurbine = !settings.showTurbine"
-    >
-      <span>风车</span>
-      <span class="switch" :class="{ on: settings.showTurbine }" aria-hidden="true"><i></i></span>
-    </button>
+    <div class="row">
+      <button
+        class="row-toggle"
+        type="button"
+        role="switch"
+        :aria-checked="settings.showTurbine"
+        @click="settings.showTurbine = !settings.showTurbine"
+      >
+        <span>风车</span>
+        <span class="switch" :class="{ on: settings.showTurbine }" aria-hidden="true"><i></i></span>
+      </button>
+      <ResetBtn :show="dirty.showTurbine" label="风车" @reset="resetKey('showTurbine')" />
+    </div>
 
-    <button
-      class="row-toggle"
-      type="button"
-      role="switch"
-      :aria-checked="celestialOn"
-      @click="toggleCelestial"
-    >
-      <span>天体</span>
-      <span class="switch" :class="{ on: celestialOn }" aria-hidden="true"><i></i></span>
-    </button>
+    <label v-if="settings.showTurbine" class="slider">
+      <span>位置</span>
+      <input
+        v-model.number="settings.turbineX"
+        type="range"
+        min="0.15"
+        max="0.9"
+        step="0.01"
+        aria-label="风车位置（左到右）"
+      />
+      <ResetBtn :show="dirty.turbineX" label="风车位置" @reset="resetKey('turbineX')" />
+    </label>
+
+    <div class="row">
+      <button
+        class="row-toggle"
+        type="button"
+        role="switch"
+        :aria-checked="celestialOn"
+        @click="toggleCelestial"
+      >
+        <span>天体</span>
+        <span class="switch" :class="{ on: celestialOn }" aria-hidden="true"><i></i></span>
+      </button>
+      <ResetBtn :show="dirty.celestial" label="天体" @reset="resetKey('celestial')" />
+    </div>
 
     <div class="sep"></div>
 
@@ -269,6 +364,7 @@ onMounted(async () => {
           <option v-for="(label, i) in FPS_LABELS" :key="label" :value="String(i)">{{ label }}</option>
         </select>
       </span>
+      <ResetBtn :show="dirty.fpsCap" label="帧率" @reset="resetKey('fpsCap')" />
     </label>
 
     <label class="field" title="渲染精度：自动 = 跟随屏幕 DPR（封顶 2）；其余是绝对 DPR——高于屏幕原生就是超采样（更锐），低于就是降采样（更省 GPU）">
@@ -278,6 +374,7 @@ onMounted(async () => {
           <option v-for="(label, i) in dprLabels" :key="label" :value="String(i)">{{ label }}</option>
         </select>
       </span>
+      <ResetBtn :show="dirty.maxDpr" label="渲染精度" @reset="resetKey('maxDpr')" />
     </label>
 
     <div class="sep"></div>
@@ -311,19 +408,6 @@ onMounted(async () => {
           <circle cx="5.7" cy="5.7" r="0.9" fill="currentColor" stroke="none" />
           <circle cx="10.3" cy="10.3" r="0.9" fill="currentColor" stroke="none" />
           <circle cx="8" cy="8" r="0.9" fill="currentColor" stroke="none" />
-        </svg>
-      </button>
-
-      <button
-        class="icon-btn"
-        type="button"
-        title="恢复默认设置"
-        aria-label="恢复默认设置"
-        @click="resetSettings"
-      >
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M13.2 8a5.2 5.2 0 1 1-1.52-3.68" />
-          <path d="M13.6 2v3.5H10.1" />
         </svg>
       </button>
 

@@ -8,8 +8,7 @@ const STORAGE_KEY = 'anemoi.config.v2'
 const LEGACY_KEY = 'ascii_wheat_wallpaper_config_v1'
 
 // 帧率上限 / 渲染精度的档位表：combo 下标 → 真实取值。
-// 顺序必须与 public/project.json 里 fpsCap / renderScale 的 options 一致，
-// WE 属性面板与网页面板共用这一份映射。
+// 两者都只在网页控制面板里出现（WE 不再声明这两项）。
 export const FPS_OPTIONS = [0, 60, 45, 30, 24, 10, 5]
 export const DPR_OPTIONS = [0, 2, 1.5, 1.25, 1, 0.75, 0.5]
 
@@ -34,6 +33,7 @@ export interface Settings {
   hudEnabled: boolean // 是否启用控制面板：关掉 = 面板和贴边齿轮都不存在（WE 属性「启用控制面板」）
   hidden: boolean // 面板当前是否收起成贴边齿轮；网页与 WE 默认都先显示齿轮
   showTurbine: boolean
+  turbineX: number // 风机横向位置：0 = 最左，1 = 最右；默认在黄金分割线 0.618
   celestial: CelestialMode // auto | sun | moon | off
   fpsCap: number // 0 = 跟随刷新率；其余会吸附到刷新率的整数分之一，节奏才均匀。默认 30：壁纸常年挂在后台，没必要跑满刷新率
   maxDpr: number // 绘制缓冲的 DPR 目标：0 = 自动（跟随屏幕，封顶 2）；其余是绝对值
@@ -53,6 +53,7 @@ export const DEFAULT_SETTINGS: Settings = {
   hudEnabled: true,
   hidden: true,
   showTurbine: true,
+  turbineX: 0.618,
   celestial: 'auto',
   fpsCap: 30,
   maxDpr: 0,
@@ -63,6 +64,16 @@ export const DEFAULT_SETTINGS: Settings = {
 export const settings = useStorage<Settings>(STORAGE_KEY, { ...DEFAULT_SETTINGS }, localStorage, {
   mergeDefaults: true,
 })
+
+/**
+ * 恢复默认设置：保留面板 / 贴边图标的位置与当前的展开状态
+ *（重置不应该顺手把面板收起来或挪回默认位置）。
+ * 界面上没有按钮了，控制台里用 `__anemoiReset()` 调用。
+ */
+export function resetSettings() {
+  const { panelPos, fabPos, hidden, hudEnabled } = settings.value
+  settings.value = { ...DEFAULT_SETTINGS, panelPos, fabPos, hidden, hudEnabled }
+}
 
 // 首次运行时，尽量继承原版留下的季节 / 光影 / 滑杆
 function migrateLegacy() {
@@ -87,3 +98,10 @@ function migrateLegacy() {
 }
 
 migrateLegacy()
+
+declare global {
+  interface Window {
+    /** 控制台里 `__anemoiReset()` 恢复默认设置 */
+    __anemoiReset?: () => void
+  }
+}

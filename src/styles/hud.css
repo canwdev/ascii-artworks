@@ -265,6 +265,55 @@ input[type='range']::-moz-range-thumb {
   background: var(--accent);
 }
 
+/* 行尾留着重置按钮的位置：没改动时按钮隐藏，但列宽仍在，出现时整行不会跳 */
+.field,
+.slider {
+  grid-template-columns: calc(34px * var(--hud)) 1fr calc(13px * var(--hud));
+}
+
+.reset {
+  width: calc(13px * var(--hud));
+  height: calc(13px * var(--hud));
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: calc(4px * var(--hud));
+  background: transparent;
+  color: var(--ink-dim);
+  cursor: pointer;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.18s ease, color 0.18s ease, background 0.18s ease;
+}
+
+.reset.show {
+  opacity: 1;
+  visibility: visible;
+}
+
+.reset:hover {
+  color: var(--accent);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.reset svg {
+  width: calc(10px * var(--hud));
+  height: calc(10px * var(--hud));
+}
+
+/* 开关行：按钮 + 行尾重置 */
+.row {
+  display: flex;
+  align-items: center;
+  gap: calc(6px * var(--hud));
+}
+
+.row .row-toggle {
+  flex: 1;
+  width: auto;
+}
+
 .row-toggle {
   display: flex;
   align-items: center;

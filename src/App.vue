@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useDocumentVisibility, useIntervalFn, useNow } from '@vueuse/core'
 import { AnemoiEngine } from './render/engine'
-import { settings } from './state/config'
+import { settings, resetSettings } from './state/config'
 import { autoLightKey, autoSeasonKey, clockHour, formatDate } from './state/auto'
 import HudPanel from './components/HudPanel.vue'
 import FabButton from './components/FabButton.vue'
@@ -35,6 +35,7 @@ onMounted(() => {
   eng.setDensity(settings.value.fontSize)
   eng.setPaused(settings.value.paused)
   eng.setShowTurbine(settings.value.showTurbine)
+  eng.setTurbineX(settings.value.turbineX)
   eng.setCelestial(settings.value.celestial)
   eng.setLens(settings.value.lens)
   eng.setMaxDpr(settings.value.maxDpr)
@@ -42,18 +43,24 @@ onMounted(() => {
   eng.start()
   if (!foreground.value) eng.stop()
   window.__anemoi = eng
+  window.__anemoiReset = resetSettings
 
-  // 开发模式：时间倍率。控制台里 `__anemoi.setSpeed(20)`，
-  // 把几小时后的画面（云的漂移、换季、日落）拉到几秒钟里看
-  if (import.meta.env.DEV) {
-    console.info('[anemoi] 开发模式：__anemoi.setSpeed(N) 调时间倍率（1 = 正常）')
-  }
+  // 控制台提示：按行列出最常用的入口
+  console.info(
+    [
+      '[anemoi] 控制台可调：',
+      '  __anemoi.setSpeed(20)  时间倍率（1 = 正常）',
+      '  __anemoi.reshuffle()   换一屏',
+      '  __anemoiReset()        恢复默认设置',
+    ].join('\n'),
+  )
 })
 
 onUnmounted(() => {
   engine?.dispose()
   engine = null
   window.__anemoi = undefined
+  window.__anemoiReset = undefined
 })
 
 // 重新洗牌：换一屏（星星 / 云 / 远山 / 草簇纹路 / 星座 / 鸟群都重新抽）
@@ -95,6 +102,10 @@ watch(
 watch(
   () => settings.value.showTurbine,
   (v) => engine?.setShowTurbine(v),
+)
+watch(
+  () => settings.value.turbineX,
+  (v) => engine?.setTurbineX(v),
 )
 watch(
   () => settings.value.celestial,
