@@ -103,11 +103,27 @@ float rippleRing(vec2 nv) {
   return ringSum;
 }
 
+// 阵风：一波风扫过整片田，扫过的地方摆幅更大、扫过去之后再回弹。
+// 行波 × 慢速漂移团块的乘积——纯行波会让整片田同时摆动（均匀抖动），
+// 纯噪声又没有「扫过去」的方向感；两者相乘才有那种一道风压过田面的节奏。
+// 返回 0..1：windWaveG 拿它放大摆幅，片元拿它点亮迎光闪。
+float windGust(vec2 nv, float t) {
+  float ws = uWindSpeed * uWindMul;
+  float calm = smoothstep(0.0, 0.06, abs(ws));
+  if (calm <= 0.0) return 0.0;
+  // 团块只当包络用，漂移速度与风向无关：风速一变不会像云那样整片瞬移
+  float blob = vnoise(vec2(nv.x * 3.1 + t * 0.11, nv.y * 2.4 + 4.7));
+  // 前锋沿风向扫过，ws 的符号决定往哪边扫（与下面 w1 / w2 同一个约定）
+  float front = 0.5 + 0.5 * sin(nv.x * 6.2 - t * ws * uStiff * 3.4 + nv.y * 2.2);
+  return smoothstep(0.45, 0.95, front * mix(0.55, 0.98, blob)) * calm;
+}
+
 // 原版 sampleWindField 的 GPU 版：梯度噪声 + 双正弦 + 指针推挤 + 点击涟漪
 // ring 由调用方算好传进来：涟漪环一次求值就够，不必在 windWave(VS) 里再算一遍
-float windWave(vec2 nv, float t, float ring) {
+// gust 同理：顶点里算一次就够了，但地平线抖动与株体变形各要一次时得用同一个值
+float windWaveG(vec2 nv, float t, float ring, float gust) {
   float ws = uWindSpeed * uWindMul;
-  float amp = uWaveAmp * uAmpMul;
+  float amp = uWaveAmp * uAmpMul * (1.0 + 0.55 * gust);
   // 无风：草回到直立静止（指针推挤和涟漪仍然有效）
   // ws 的符号就是风向：正数向右吹，负数向左吹（时间项取负 ⇒ 波形反向行进）
   float calm = smoothstep(0.0, 0.06, abs(ws));
@@ -129,6 +145,10 @@ float windWave(vec2 nv, float t, float ring) {
 
   wave += ring;
   return wave;
+}
+
+float windWave(vec2 nv, float t, float ring) {
+  return windWaveG(nv, t, ring, windGust(nv, t));
 }`
 
 export const SKYGRAD = /* glsl */ `

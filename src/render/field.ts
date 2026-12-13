@@ -15,7 +15,7 @@ uniform float uCols, uRows, uHorizon;
 // 于是每次打开草的成片纹路都不一样，但不会随时间闪。
 uniform vec3 uFieldSeed;
 
-varying float vBend, vCrest, vDepth, vHsh, vEdge, vRow, vNy, vRipple, vNx;
+varying float vBend, vCrest, vDepth, vHsh, vEdge, vRow, vNy, vRipple, vNx, vGust;
 
 ${ASPECT}
 ${HASH}
@@ -34,6 +34,10 @@ void main() {
   float rowSeed = hash2(vec2(row * 1.7 + uFieldSeed.y * 11.0, 9.3 + uFieldSeed.x * 7.0));
   float clump = sin(col * 0.45 + rowSeed * 6.2832 + uFieldSeed.z * 6.2832) * 0.5 + 0.5;
 
+  // 阵风包络：摆幅与迎光闪共用这一份（一株一个值，片元里当 varying 用）
+  float gust = windGust(vec2(nx, ny), uTime);
+  vGust = gust;
+
   // 涟漪环只求一次：既参与形变，也在片元里单独提亮一遍
   float ring = rippleRing(vec2(nx, ny));
   float ringFill = clamp(ring, 0.0, 1.0);
@@ -46,7 +50,7 @@ void main() {
     return;
   }
 
-  float wave = windWave(vec2(nx, ny), uTime, ring);
+  float wave = windWaveG(vec2(nx, ny), uTime, ring, gust);
   vBend = clamp(wave, -1.6, 1.6);
   vCrest = clamp((wave + 0.45) * 0.55, 0.0, 1.0);
   vDepth = clamp((row - uHorizon) / max(1.0, uRows - 1.0 - uHorizon), 0.0, 1.0);
@@ -79,7 +83,7 @@ uniform vec3 uWheatShadow, uWheatBase, uWheatCrest, uWheatLight;
 // 改成往阴影里压，雪面上那道蓝紫色的暗环才读得出来。
 uniform float uRippleShade;
 
-varying float vBend, vCrest, vDepth, vHsh, vEdge, vRow, vNy, vRipple, vNx;
+varying float vBend, vCrest, vDepth, vHsh, vEdge, vRow, vNy, vRipple, vNx, vGust;
 
 ${ASPECT}
 ${SKYGRAD}
@@ -142,6 +146,24 @@ void main() {
   ink = mix(ink, ringInk, rippleLight * (isHead ? 0.5 : 0.38));
   // 亮底不要叠这层白高光，否则会把刚压下去的暗环又冲淡
   ink = mix(ink, vec3(1.0, 0.97, 0.88), rippleLight * vCrest * 0.12 * (1.0 - shadeAmt));
+
+  // 迎光闪：草叶转到与光线垂直的角度才亮一下（细长物的各向异性高光）。
+  // 「波峰亮」是整片同时明暗；这一项让阵风扫过时草叶依次转到迎光角度，
+  // 闪的是一条斜着掠过田面的光带，而不是整屏一起呼吸。
+  // 角度与上面选笔画时同源，光从天体那一侧来（天体关掉时只留三成左右）。
+  float ang = 1.5707963 - bend * 0.95;
+  vec3 T = normalize(vec3(cos(ang), sin(ang), 0.55));
+  vec2 toL = vec2(uCelestial.x - vNx, (vNy - uCelestial.y) * 0.8) + vec2(0.0, 0.35);
+  vec3 H = normalize(vec3(normalize(toL), 0.9));
+  float th = dot(T, H);
+  float glint = pow(max(0.0, 1.0 - th * th), 40.0);
+  float glintAmt = glint
+    * (0.12 + 0.88 * vGust)
+    * smoothstep(0.15, 0.6, uCelestial.z)
+    * (isHead ? 1.0 : 0.5)
+    * (0.3 + 0.7 * lit);
+  // 往天体光色里混（日落是暖金、月夜是冷白）：光斑该是光，不是一层白酱
+  ink = mix(ink, mix(uCelestialTint, uWheatLight, 0.25), clamp(glintAmt, 0.0, 0.52));
 
   // 每格微小的明暗抖动，避免整片田变成一块平涂
   ink *= 0.93 + h * 0.14;
