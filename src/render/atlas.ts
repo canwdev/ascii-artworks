@@ -19,6 +19,10 @@ import { SEASON_KEYS, SEASONS } from '../state/palette'
 export const RAMP = ' .:-+=o*#@'
 export const CLOUD_CHARS = ['.', '-', '~', '=', '=', '=']
 export const HILL_TOP_CHARS = ['_', '.']
+// 实心块：木屋这类「得有面积」的物体用它们铺，字符再密也是镂空的，读不出是个房子。
+// 只取四档灰度（全块 / 中阴 / 轻阴 / 淡阴），够区分屋顶、墙、玻璃、雪。
+// 这几个码位在 Consolas / Segoe UI Symbol / 各平台等宽字体里都有，不引入外部字体。
+export const SOLID_CHARS = ['█', '▓', '▒', '░']
 /** 笔画角度档数：15° 一档。原来是 8 档（22.5°），长麦叶上能看出折角 */
 export const BINS = 12
 export const WEIGHTS = 4
@@ -65,6 +69,7 @@ function collectChars(): string[] {
   for (const ch of RAMP) add(ch)
   for (const ch of CLOUD_CHARS) add(ch)
   for (const ch of HILL_TOP_CHARS) add(ch)
+  for (const ch of SOLID_CHARS) add(ch)
   // 只登记真正会被引用的字（'(' ')' 早就没人用了，一并清掉）
   for (const ch of ['^', '/', '\\', '|', 'l', '!', ';', 'i', 'v', 'w', 'c', '·', '+', '@']) add(ch)
   for (const key of SEASON_KEYS) {
@@ -86,8 +91,7 @@ function drawStroke(
   bin: number,
   weight: number,
   tileW: number,
-) {
-  const theta = (bin / BINS) * Math.PI
+) {  const theta = (bin / BINS) * Math.PI
   const dx = Math.cos(theta)
   const dy = -Math.sin(theta) // canvas y 向下
   const len = tileW * 0.42
@@ -98,6 +102,30 @@ function drawStroke(
   ctx.moveTo(cx - dx * len, cy - dy * len)
   ctx.lineTo(cx + dx * len, cy + dy * len)
   ctx.stroke()
+}
+
+// 实心块不能走 fillText：字体里的 U+2580 系列只占字身那一块，
+// 行间会留缝，一块“实心墙”会被切成横条。这里直接按图块像素画棋盘，
+// 铺满整个格子，相邻格才能接成一整块面。
+function drawSolid(
+  ctx: CanvasRenderingContext2D,
+  ch: string,
+  ox: number,
+  oy: number,
+  tileW: number,
+  tileH: number,
+) {
+  const mode = ch === '█' ? 0 : ch === '▓' ? 1 : ch === '▒' ? 2 : 3
+  ctx.fillStyle = '#fff'
+  for (let y = 0; y < tileH; y++) {
+    for (let x = 0; x < tileW; x++) {
+      const px = x % 2
+      const py = y % 2
+      const on =
+        mode === 0 ? true : mode === 1 ? px === 0 || py === 0 : mode === 2 ? (px + py) % 2 === 0 : px === 0 && py === 0
+      if (on) ctx.fillRect(ox + x, oy + y, 1, 1)
+    }
+  }
 }
 
 export function buildAtlas({ tileW = 9, tileH = 16, fontPx = 14 }: AtlasOptions = {}): Atlas {
@@ -125,6 +153,10 @@ export function buildAtlas({ tileW = 9, tileH = 16, fontPx = 14 }: AtlasOptions 
   const topInset = Math.max(0, Math.round(tileH * 0.06))
   CHARS.forEach((ch, i) => {
     const ox = i * pitch + PAD
+    if (SOLID_CHARS.includes(ch)) {
+      drawSolid(ctx, ch, ox, PAD, tileW, tileH)
+      return
+    }
     const advance = ctx.measureText(ch).width
     ctx.fillText(ch, ox + Math.round((tileW - advance) / 2), PAD + topInset)
   })

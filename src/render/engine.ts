@@ -31,7 +31,7 @@ import {
 } from '../state/palette'
 import type { Palette, RGB, Season, SeasonKey } from '../state/palette'
 import { clockHour } from '../state/auto'
-import { GOLDEN, GOLDEN_MINOR } from './framing'
+import { GOLDEN, GOLDEN_MINOR, GOLDEN_TINY } from './framing'
 import { TAU, chance, int, randomSeed, range, resolveSeed, stream } from './random'
 import type { Rng } from './random'
 import type { CelestialMode, LightSetting } from '../state/config'
@@ -174,6 +174,8 @@ export class AnemoiEngine {
   paused: boolean
   showTurbine: boolean
   turbineX: number // 风机横向位置：0 = 最左，1 = 最右（默认是黄金分割线）
+  showHouse: boolean
+  houseX: number // 木屋横向位置：0 = 最左，1 = 最右（默认在小黄金分割）
   horizon: number // 地平线纵向位置：0 = 贴顶，1 = 贴底（默认是黄金分割线）
   hour: number // 实际渲染用的时刻：切挡位时会自己滑过去
   time: number
@@ -258,6 +260,8 @@ export class AnemoiEngine {
     this.paused = false
     this.showTurbine = true
     this.turbineX = GOLDEN
+    this.showHouse = true
+    this.houseX = GOLDEN_TINY
     this.horizon = GOLDEN_MINOR
     this.celestial = 'auto'
     this.hour = clockHour()
@@ -828,9 +832,20 @@ export class AnemoiEngine {
     this._dirty = true
   }
 
-  /** 风机横向位置（0..1）："要不要画"由 setShowTurbine 控制，这里只管摆在哪 */
+  /** 风机横向位置（0..1）：“要不要画”由 setShowTurbine 控制，这里只管摆在哪 */
   setTurbineX(x: number) {
     this.turbineX = Number.isFinite(x) ? clamp(x, 0, 1) : GOLDEN
+    this._dirty = true
+  }
+
+  setShowHouse(on: boolean) {
+    this.showHouse = !!on
+    this._dirty = true
+  }
+
+  /** 木屋横向位置（0..1）：“要不要画”由 setShowHouse 控制，这里只管摆在哪 */
+  setHouseX(x: number) {
+    this.houseX = Number.isFinite(x) ? clamp(x, 0, 1) : GOLDEN_TINY
     this._dirty = true
   }
 
@@ -1095,6 +1110,7 @@ export class AnemoiEngine {
       grid: this.grid,
       palette: this.palette,
       season: this.season,
+      seasonKey: this.seasonKey,
       stops: this.stops,
       stopY: this.stopY,
       atlasIndex: this.glyphIndex,
@@ -1102,6 +1118,7 @@ export class AnemoiEngine {
       windSpeed: this.windSpeed,
       celestial: this.celestial,
       turbineX: this.turbineX,
+      houseX: this.houseX,
       hour: this.hour,
       cellW: this.cellW,
       cellH: this.cellH,
@@ -1115,6 +1132,9 @@ export class AnemoiEngine {
     if (this.showTurbine) this.entities.collectTurbine(ctx, this.backList)
     this.frontList.length = 0
     this.entities.collectFront(ctx, this.frontList)
+    // 木屋必须在所有图层前面（用户指定）：麦田、星鸟、天气都压不住它。
+    // 同一层里后入列的画在上层，所以放在 collectFront 之后。
+    if (this.showHouse) this.entities.collectHouse(ctx, this.frontList)
 
     this.turbine.upload(this.backList)
     this.sprites.upload(this.frontList)

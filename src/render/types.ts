@@ -1,7 +1,7 @@
 // 渲染层共享类型：格子布局、uniform 表、以及传给 CPU 侧实体 / 着色器层的上下文。
 
 import type * as THREE from 'three'
-import type { Palette, RGB, Season } from '../state/palette'
+import type { Palette, RGB, Season, SeasonKey } from '../state/palette'
 import type { CelestialMode } from '../state/config'
 
 /** 格子布局：cell RT 的尺寸，row 0 在天空顶部 */
@@ -22,6 +22,8 @@ export interface RenderCtx {
   grid: Grid
   palette: Palette
   season: Season
+  /** 真实季名：木屋据此决定屋顶积雪 / 墙脚雪堆（调色板里只有混合后的色，分不出冬） */
+  seasonKey: SeasonKey
   stops: RGB[]
   /** 八个色标的纵向位置（随地平线缩放，CPU 侧取底色用） */
   stopY: number[]
@@ -31,6 +33,7 @@ export interface RenderCtx {
   celestial: CelestialMode
   hour: number
   turbineX: number
+  houseX: number
   cellW: number
   cellH: number
   w: number

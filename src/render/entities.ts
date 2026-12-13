@@ -1,11 +1,11 @@
-// 场景实体（星点、星座、飞鸟、雨雪落叶、萤火、流星、风机）。
+// 场景实体（星点、星座、飞鸟、雨雪落叶、萤火、流星、风机、木屋）。
 // 原版这里每帧要跑几百次 fillText 并开着 shadowBlur；
 // 现在只把「哪一格、画哪个字形、什么颜色」摊平成实例数据，一次上传。
 //
 // 随机全部走种子化 RNG（random.ts）：同一种子 resize 不会让星点重排，
 // 小屏变大屏只是末尾多出几颗；?seed= 可以复现同一屏。
 
-import { mixColor, gradientAt, clamp } from '../state/palette'
+import { mixColor, gradientAt, clamp, smoothstep01 } from '../state/palette'
 import type { RGB, WeatherType } from '../state/palette'
 import type { CelestialMode } from '../state/config'
 import type { EntityUpdateCtx, Grid, RenderCtx } from './types'
@@ -165,6 +165,7 @@ export interface Entities {
   spawnFlock(): void
   spawnMeteor(): void
   collectCelestial(ctx: RenderCtx, out: number[]): void
+  collectHouse(ctx: RenderCtx, out: number[]): void
   collectTurbine(ctx: RenderCtx, out: number[]): void
   collectFront(ctx: RenderCtx, out: number[]): void
   ripples: Ripple[]
@@ -555,6 +556,285 @@ export function createEntities(): Entities {
     }
   }
 
+  // 木屋：一次 2D 推演，把这座房子摊成每格一个实例。
+  // 它排在 collectFront 之后（见 engine.render），所以压在麦田、天气、星鸟之上。
+  // 参考图 BG702_28 / BG702_30：陡坡屋顶 + 宽外檐、右脊一座石烟囱、
+  // 左中三联落地窗、右侧圆窗木门 + 门边挂灯、前面一圈木平台与三级台阶。
+  // 冬夏不是两张图：冬天屋顶多一道雪、墙脚多一层雪堆，几何是同一套。
+  function collectHouse(ctx: RenderCtx, out: number[]) {
+    const { grid, cellW, cellH, w, h, palette, stops, stopY, atlasIndex } = ctx
+    const { cols, rows, horizonRow } = grid
+    const isWinter = ctx.seasonKey === 'winter'
+    const night = 1 - palette.dayT
+
+    const GI = (ch: string) => atlasIndex[ch] ?? 0
+    const hash2 = (a: number, b: number) => {
+      const s = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453
+      return s - Math.floor(s)
+    }
+
+    // 木色不另开调色板字段：以暖木色为底，夜里往天空色里压（月光下的木头偏蓝），
+    // 白天从穗色借一点暖——五个光位共用一套推导，不用各写一份。
+    const woodHi = mixColor([208, 164, 112], palette.wheatCrest, 0.18)
+    const woodMid = mixColor([156, 110, 66], palette.skyMid, 0.12 + 0.42 * night)
+    const woodDark = mixColor([100, 70, 44], palette.skyMid, 0.1 + 0.44 * night)
+    const doorInk = mixColor([206, 154, 90], palette.skyHorizon, 0.08 + 0.4 * night)
+    const stoneInk = mixColor([184, 180, 176], palette.skyMid, 0.16 + 0.34 * night)
+    const snowInk = mixColor([252, 253, 255], palette.skyHorizon, 0.14)
+    const glassCold = mixColor([118, 152, 166], palette.skyMid, 0.22 + 0.28 * night)
+    const warm = mixColor([255, 206, 136], palette.celestialGlow, 0.32)
+    // 天黑到什么程度该点灯：黄昏跟着 dayT 连续亮起来，不是开关
+    const lit = 1 - smoothstep01(clamp((palette.dayT - 0.1) / 0.42, 0, 1))
+    const glass = mixColor(glassCold, warm, 0.82 * lit)
+    const smokeInk = mixColor(palette.cloudColor, stoneInk, 0.4 + 0.2 * night)
+
+    // 与风机同一个落地基准：屋基压在地平线下面的田里（比风机提得高一点，
+    // 否则平台和台阶整段埋在麦子里，房子看上去是浮着的）
+    const baseRow = Math.min(rows - 3, horizonRow + Math.max(3, Math.floor(rows * 0.05)))
+    const groundY = (baseRow + 1) * cellH
+    // 参考图的比例：通宽 ≈ 2H。
+    // 尺寸向远处的风机看齐（叶片长度≈ min(w,h)×0.145）：这是地平线上一座小屋，不是近景建筑。
+    // 于是格子配额只有几行，细节得按格子数退化（tiny 分支）。
+    const H = Math.min(Math.max(cellH * 4, Math.min(w, h) * 0.13), rows * 0.2 * cellH)
+    const W = H * 1.95
+    const rowsH = H / cellH
+    const tiny = rowsH < 8
+    // 小屋只剩几行时，屋顶必须“拉高”才看得出是个坡顶：
+    // 近景那套 17° 的宽矮屋顶在 2 行里只是一块横条。
+    const eaveUp = H * (tiny ? 0.52 : 0.69)
+    const left = clamp(ctx.houseX * cols * cellW - W / 2, 0, Math.max(0, w - W))
+
+    // 一切以「离地高度 up」量，铺格子时再换算成行
+    const wallLx = 0.1 * W
+    const wallRx = 0.9 * W
+    const wallTopUp = eaveUp - 0.02 * H
+    const wallBaseUp = 0.09 * H
+    const deckTopUp = 0.145 * H
+    const deckLowUp = 0.06 * H
+    const railUp = 0.3 * H
+    const winLx = 0.14 * W
+    const winRx = 0.58 * W
+    const winLowUp = 0.17 * H
+    const winTopUp = eaveUp - 0.07 * H
+    const doorLx = 0.62 * W
+    const doorRx = 0.76 * W
+    const doorTopUp = eaveUp - 0.13 * H
+    const chimLx = 0.7 * W
+    const chimRx = 0.8 * W
+    const chimTopUp = 1.09 * H
+    const chimCx = (chimLx + chimRx) / 2
+
+    // 屋顶两条斜边（左右对称）：外沿一道亮边，里面垫一条实檐板
+    const apexLx = 0.5 * W
+    const apexUp = 0.97 * H
+    const slopeA = 0.015 * W
+    const slopeY0 = eaveUp
+    const slopeDx = apexLx - slopeA
+    const slopeUp = apexUp - slopeY0
+    const slopeLen = Math.hypot(slopeDx, slopeUp)
+    const fascia = Math.max(cellH * (tiny ? 0.5 : 0.85), 0.05 * H)
+
+    const cropTop = Math.max(0, Math.floor((groundY - chimTopUp - H * 1.35) / cellH))
+    const cropBottom = Math.min(rows - 1, baseRow + 2)
+    const colA = Math.max(0, Math.floor(left / cellW) - 1)
+    const colB = Math.min(cols - 1, Math.ceil((left + W) / cellW) + 1)
+
+    for (let row = cropTop; row <= cropBottom; row++) {
+      const up = groundY - (row + 0.5) * cellH
+      if (up < -cellH * 1.4 || up > chimTopUp + cellH) continue
+      for (let col = colA; col <= colB; col++) {
+        const lx = (col + 0.5) * cellW - left
+        if (lx < -cellW || lx > W + cellW) continue
+        const hh = hash2(col * 1.7, row * 0.9)
+        const tint = 0.97 + hh * 0.06
+
+        // 冬：墙脚雪堆。先判，压住台阶与平台下缘（参考图里雪把台阶埋了大半）
+        if (isWinter) {
+          const mound = H * (0.02 + 0.07 * hash2(Math.floor(col / 2) + 3, 9.7))
+          if (up < mound) {
+            const g = up > mound - cellH * 0.9 ? (hh > 0.45 ? '█' : '▓') : '░'
+            push(out, col, row, GI(g), scale(mixColor(snowInk, palette.skyHorizon, 0.14 * (1 - up / mound)), tint), 0)
+            continue
+          }
+        }
+
+        // 台阶：正对大门，三级（最下面一级压在地上，被麦子半掩着）。
+        // 屋子小到只有几格时这块根本没有信息量，直接交给下面一行平台。
+        if (!tiny && lx >= 0.6 * W && lx <= 0.8 * W && up < deckLowUp && up > -cellH * 1.7) {
+          const edge = Math.min(lx - 0.6 * W, 0.8 * W - lx) < cellW * 0.6
+          const tread = up > -cellH * 0.2
+          push(out, col, row, GI(edge ? '▓' : '█'), scale(edge ? woodDark : tread ? woodHi : woodMid, tint), 0)
+          continue
+        }
+
+        // 栏杆：上横杆 + 等距立柱（中间留空，麦田从缝里透过来）
+        if (!tiny && up >= deckTopUp && up <= railUp && lx > 0.04 * W && lx < 0.96 * W) {
+          const nearTop = railUp - up < cellH * 0.75
+          const post = ((lx / (cellW * 2.4)) % 1) < 0.35
+          if (nearTop || post) {
+            push(out, col, row, GI(nearTop ? '█' : '▓'), scale(nearTop ? woodHi : woodDark, tint), 0)
+            continue
+          }
+        }
+
+        // 平台：前沿一条亮边，下面是深一档的裙板
+        if (up >= deckLowUp && up < deckTopUp && lx > 0.04 * W && lx < 0.96 * W) {
+          const front = deckTopUp - up < cellH * 0.8
+          push(out, col, row, GI(front ? '█' : '▓'), scale(front ? woodHi : woodMid, tint), 0)
+          continue
+        }
+
+        // 门灯：门右上方一点暖光，夜里才亮
+        if (!tiny && lit > 0.15 && Math.abs(lx - 0.805 * W) < cellW * 0.9 && up > 0.44 * H && up < 0.51 * H) {
+          push(out, col, row, GI('+'), scale(mixColor(woodHi, warm, lit), 1 + lit * 0.4), lit)
+          continue
+        }
+
+        // 门：圆窗 + 竖向企口板 + 门框
+        if (lx >= doorLx && lx <= doorRx && up >= deckTopUp && up <= doorTopUp) {
+          const side = !tiny && Math.min(lx - doorLx, doorRx - lx) < cellW * 0.6
+          const top = !tiny && doorTopUp - up < cellH * 0.6
+          const round =
+            !tiny && Math.hypot(lx - 0.7 * W, up - 0.44 * H) < Math.max(cellW * 0.8, 0.02 * W)
+          if (round) {
+            push(out, col, row, GI('o'), scale(mixColor(glassCold, warm, 0.9 * lit), 1), lit)
+          } else if (side || top) {
+            push(out, col, row, GI('█'), scale(woodDark, tint), 0)
+          } else if (tiny) {
+            // 小尺度只剩“一扇暖色的门”：白天是深木色，夜里跟着窗一起亮
+            push(out, col, row, GI('█'), scale(mixColor(doorInk, warm, 0.75 * lit), tint), lit * 0.8)
+          } else {
+            const seam = ((lx / (cellW * 1.6)) % 1) < 0.3
+            push(out, col, row, GI(seam ? '▓' : '█'), scale(seam ? woodMid : doorInk, tint), 0)
+          }
+          continue
+        }
+
+        // 落地大窗：三扇，窗框 + 竖档；玻璃上半反天光、下半偏暗，夜里整片换成暖光
+        if (lx >= winLx && lx <= winRx && up >= winLowUp && up <= winTopUp) {
+          const side = !tiny && Math.min(lx - winLx, winRx - lx) < cellW * 0.7
+          const edgeY = !tiny && Math.min(up - winLowUp, winTopUp - up) < cellH * 0.7
+          const paneW = (winRx - winLx) / 3
+          const panePos = (lx - winLx) / paneW
+          const tol = Math.max(0.12, (cellW * 0.6) / paneW)
+          const paneCells = (winRx - winLx) / cellW
+          const mullion =
+            paneCells > 4 &&
+            (Math.abs(panePos - 1) < tol || Math.abs(panePos - 2) < tol) &&
+            panePos > 0.2 &&
+            panePos < 2.8
+          if (side || edgeY) {
+            push(out, col, row, GI('█'), scale(woodHi, tint), 0)
+          } else if (mullion) {
+            push(out, col, row, GI('█'), scale(woodHi, tint), 0)
+          } else {
+            // 一块实心玻璃：上半用轻阴沉天光反光，下半用全块；夜里整片换成暖光
+            const reflect = up > (winLowUp + winTopUp) / 2 + (hh - 0.5) * cellH * 2.2
+            const gch = reflect ? '▒' : '█'
+            const gcol = reflect ? mixColor(glass, palette.skyHorizon, 0.55 * (1 - lit)) : glass
+            push(out, col, row, GI(gch), scale(gcol, tint), lit * 0.8)
+          }
+          continue
+        }
+
+        // 原木墙：横向一道道的缝（=），檐下压暗一档，两端是原木端头
+        if (lx >= wallLx && lx <= wallRx && up >= wallBaseUp && up <= wallTopUp) {
+          const corner = !tiny && (lx - wallLx < cellW * 0.8 || wallRx - lx < cellW * 0.8)
+          if (corner) {
+            push(out, col, row, GI('▓'), scale(woodDark, tint), 0)
+            continue
+          }
+          const seam = !tiny && (up - wallBaseUp) % (cellH * 1.55) < cellH * 0.4
+          const shade = up > wallTopUp - cellH * 1.2 ? 0.45 : 0
+          const base = seam ? woodDark : mixColor(woodMid, woodDark, shade)
+          push(out, col, row, GI(seam ? '▓' : '█'), scale(base, tint), 0)
+          continue
+        }
+
+        // 烟囱：只露出屋脊以上的一段（屋脊挡住的属于屋顶），冬天顶上压一道雪
+        if (lx >= chimLx && lx <= chimRx && up >= 0.66 * H && up <= chimTopUp) {
+          const roofUp = apexUp - ((lx - apexLx) / slopeDx) * slopeUp
+          if (up > roofUp + fascia * 0.2) {
+            const cap = chimTopUp - up < cellH * 0.7
+            if (cap) {
+              push(out, col, row, GI('█'), scale(isWinter ? snowInk : woodHi, tint), 0)
+            } else {
+              push(out, col, row, GI('▒'), scale(stoneInk, tint), 0)
+            }
+            continue
+          }
+        }
+
+        // 屋面：外沿一道亮边，里面垫一条实檐板。
+        // 取“自己那一侧”的斜边：以前取两条线的最近一条，越过屋脊之后两条线的
+        // 延长线会把屋顶边甩到屋脊左右两侧，尖端就长出两块横向的翅膀。
+        const useLeft = lx <= apexLx
+        const sd = ((useLeft ? lx - slopeA : W - lx - slopeA) * slopeUp - (up - slopeY0) * slopeDx) / slopeLen
+        const slopeT = (up - slopeY0) / slopeUp
+        if (slopeT > -0.02 && slopeT < 1.0) {
+          const edge = Math.max(cellW * 0.42, cellH * 0.26)
+          if (Math.abs(sd) < edge) {
+            push(out, col, row, GI('█'), scale(isWinter ? snowInk : woodHi, tint), 0)
+            continue
+          }
+          if (sd > edge && sd < edge + cellH * 0.85) {
+            // 檐板底面：同一条线往里再补一档，屋顶才不是一根细棍
+            push(out, col, row, GI('▓'), scale(woodMid, tint), 0)
+            continue
+          }
+          if (isWinter && sd < -edge && sd > -edge - cellH) {
+            // 冬天的雪堆在外側，把屋顶轮廓往天空里长一截
+            push(out, col, row, GI(hh > 0.55 ? '█' : '░'), scale(snowInk, tint), 0)
+            continue
+          }
+        }
+
+        // 檐口横梁：撑起墙外那截外檐
+        if (up > slopeY0 - 0.005 * H && up < slopeY0 + 0.05 * H && lx > 0.012 * W && lx < 0.988 * W) {
+          const snowCap = isWinter && up > slopeY0 + 0.018 * H
+          push(out, col, row, GI('█'), scale(snowCap ? snowInk : woodHi, tint), 0)
+          continue
+        }
+
+        // 山墙：深色木板 + 一列小窗（参考图里屋顶下那排高窗）
+        if (slopeT >= 0 && slopeT < 1.03) {
+          const bound = slopeA + slopeT * slopeDx
+          if (lx > bound && lx < W - bound) {
+            if (!tiny && up > eaveUp + (apexUp - eaveUp) * 0.35 && up < eaveUp + (apexUp - eaveUp) * 0.75) {
+              const group = (lx - 0.34 * W) / (0.08 * W)
+              const gi = Math.floor(group)
+              const inner = group - gi
+              if (gi >= 0 && gi < 4 && inner > 0.16 && inner < 0.84) {
+                push(out, col, row, GI('▒'), scale(glass, tint), lit * 0.7)
+                continue
+              }
+            }
+            push(out, col, row, GI('▓'), scale(woodDark, tint), 0)
+            continue
+          }
+        }
+      }
+    }
+
+    // 烟柱：从烟囱口升起，跟风力一起斜过去，越高越淡，最后化进天空
+    const smokeCx = left + chimCx
+    const drift = H * (0.12 + 0.7 * clamp(ctx.windSpeed, 0, 1.6))
+    const rise = H * 1.25
+    for (let i = 0; i < 16; i++) {
+      const seed = hash2(i + 1, 3.7)
+      const life = (ctx.time * 0.13 + seed) % 1
+      const px = smokeCx + drift * life * life + Math.sin(ctx.time * 0.8 + seed * TAU) * cellW * (0.35 + life * 1.6)
+      const py = groundY - (chimTopUp + H * 0.02 + life * rise)
+      const col = Math.floor(px / cellW)
+      const row = Math.floor(py / cellH)
+      if (col < 0 || col >= cols || row < 0 || row >= rows) continue
+      const bg = gradientAt(stops, stopY, (row + 0.5) / rows)
+      const ink = mixColor(smokeInk, bg, life * 0.8)
+      const g = life < 0.18 ? 'o' : life < 0.6 ? '.' : '·'
+      push(out, col, row, GI(g), scale(ink, 0.92 + (1 - life) * 0.2), 0)
+    }
+  }
+
   // 风机画在麦田之前（麦子会挡住塔基），所以单独一趟
   function collectTurbine(ctx: RenderCtx, out: number[]) {
     const { grid, cellW, cellH, w, h, palette, atlasIndex } = ctx
@@ -754,6 +1034,7 @@ export function createEntities(): Entities {
     spawnFlock,
     spawnMeteor,
     collectCelestial,
+    collectHouse,
     collectTurbine,
     collectFront,
     ripples,

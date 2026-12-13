@@ -36,6 +36,8 @@ onMounted(() => {
   eng.setPaused(settings.value.paused)
   eng.setShowTurbine(settings.value.showTurbine)
   eng.setTurbineX(settings.value.turbineX)
+  eng.setShowHouse(settings.value.showHouse)
+  eng.setHouseX(settings.value.houseX)
   eng.setHorizon(settings.value.horizon)
   eng.setCelestial(settings.value.celestial)
   eng.setLens(settings.value.lens)
@@ -107,6 +109,14 @@ watch(
 watch(
   () => settings.value.turbineX,
   (v) => engine?.setTurbineX(v),
+)
+watch(
+  () => settings.value.showHouse,
+  (v) => engine?.setShowHouse(v),
+)
+watch(
+  () => settings.value.houseX,
+  (v) => engine?.setHouseX(v),
 )
 watch(
   () => settings.value.horizon,

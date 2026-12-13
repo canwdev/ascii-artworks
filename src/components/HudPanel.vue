@@ -52,6 +52,8 @@ const dirty = computed(() => ({
   lens: differs('lens'),
   showTurbine: differs('showTurbine'),
   turbineX: differs('turbineX'),
+  showHouse: differs('showHouse'),
+  houseX: differs('houseX'),
   horizon: differs('horizon'),
   celestial: differs('celestial'),
   fpsCap: differs('fpsCap'),
@@ -359,6 +361,33 @@ onMounted(() => {
         aria-label="风车位置（左到右）"
       />
       <ResetBtn :show="dirty.turbineX" label="风车位置" @reset="resetKey('turbineX')" />
+    </label>
+
+    <div class="row">
+      <button
+        class="row-toggle"
+        type="button"
+        role="switch"
+        :aria-checked="settings.showHouse"
+        @click="settings.showHouse = !settings.showHouse"
+      >
+        <span>木屋</span>
+        <span class="switch" :class="{ on: settings.showHouse }" aria-hidden="true"><i></i></span>
+      </button>
+      <ResetBtn :show="dirty.showHouse" label="木屋" @reset="resetKey('showHouse')" />
+    </div>
+
+    <label v-if="settings.showHouse" class="slider">
+      <span>位置</span>
+      <input
+        v-model.number="settings.houseX"
+        type="range"
+        min="0.15"
+        max="0.9"
+        step="0.01"
+        aria-label="木屋位置（左到右）"
+      />
+      <ResetBtn :show="dirty.houseX" label="木屋位置" @reset="resetKey('houseX')" />
     </label>
 
     <div class="row">
