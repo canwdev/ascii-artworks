@@ -294,6 +294,7 @@ export const LIGHT_KEYS: LightKey[] = ['sunrise', 'noon', 'midday', 'pinkdusk', 
  * 每个光位落在一天的哪个位置。用「名义时刻」表示：6 = 日出、12 = 正午、18 = 日落，
  * 夜里按同一比例往下铺（极端纬度下按夜长缩放，不会跑过次日的日出）。
  * 真实钟点要配合当天的日出日落算（见 lightFrames），因此冬至的落日是 16:49、夏至是 19:11。
+ * 「星夜」例外：它不按比例铺，就钉在天黑透那一刻（见 TWILIGHT / lightFrames）。
  */
 export const LIGHT_NOMINAL: Record<LightKey, number> = {
   sunrise: 6, // 日出那一刻
@@ -301,8 +302,15 @@ export const LIGHT_NOMINAL: Record<LightKey, number> = {
   midday: 12.5, // 正午稍过
   pinkdusk: 17.2, // 日落前约一小时
   sunset: 18, // 日落那一刻
-  night: 22.8, // 入夜（夜里 4.8/12 的位置）
+  night: 22.8, // 兜底值：星夜不缺名义时刻，由 lightFrames 钉在日落 + TWILIGHT 上
 }
+
+/**
+ * 日落到「天黑」的时长（小时，含民用暮光）。
+ * 星夜就钉在日落 + 这么长，而不是按夜长比例铺到半夜：
+ * 冬至日落后要 5 个多小时才轮到星夜的话，19:00 天早黑透了、画面还挂在晚霞上。
+ */
+export const TWILIGHT = 0.8
 
 export interface LightFrame {
   key: LightKey
@@ -310,9 +318,21 @@ export interface LightFrame {
   hour: number
 }
 
-/** 当天的光位关键帧：把名义时刻换算成今天真实的钟点，按时间排好序 */
+/**
+ * 当天的光位关键帧：把名义时刻换算成今天真实的钟点，按时间排好序。
+ *
+ * 「星夜」不吃名义时刻（22.8）：它紧跟在日落 + TWILIGHT 后头，也就是天刚黑透那一刻。
+ * 后半夜那段长渐变由 frameSegment 压回日出前（见那里的 TWILIGHT）。
+ * 排序是给「经度与时区差得远、入夜翻过午夜」的地方兜底——frameSegment 假定末段跨午夜。
+ */
 export function lightFrames(times: SunTimes): LightFrame[] {
-  return LIGHT_KEYS.map((key) => ({ key, hour: sunClock(LIGHT_NOMINAL[key], times) }))
+  const frames = LIGHT_KEYS.map<LightFrame>((key) => ({ key, hour: sunClock(LIGHT_NOMINAL[key], times) }))
+  const at = (key: LightKey): number => frames.find((f) => f.key === key)?.hour ?? LIGHT_NOMINAL[key]
+  // 星夜拿「落日」与「日出」两个关键帧的间距当夜长（它们才是真正落在天边的两个时刻）：
+  // 极昼附近光位退回名义时刻，这样算出来的顺序也不会乱。
+  const nightLen = (((at('sunrise') - at('sunset')) % 24) + 24) % 24
+  for (const f of frames) if (f.key === 'night') f.hour = (at('sunset') + Math.min(TWILIGHT, nightLen / 4)) % 24
+  return frames.sort((a, b) => a.hour - b.hour)
 }
 
 export const lerp = (a: number, b: number, t: number): number => a + (b - a) * t
@@ -352,7 +372,13 @@ function mixLight(a: Light, b: Light, t: number): Light {
 
 // 关键帧按当天的真实钟点排成一圈（见 lightFrames），所以这里不再有静态的时刻表
 
-/** 时刻落在哪一段关键帧之间，以及在段内的位置（0..1）；最后一段跨午夜，终点算到次日 */
+/**
+ * 时刻落在哪一段关键帧之间，以及在段内的位置（0..1）；最后一段跨午夜，终点算到次日。
+ *
+ * 「星夜 → 日出」横跨整个后半夜，但肉眼里天只在日出前一小会儿才亮：
+ * 所以那一段的渐变挤在日出前的 TWILIGHT 小时里，剩下大半段是平的（一直是星夜）。
+ * 段本身比 TWILIGHT 还短（极昼附近、入夜贴着午夜）时按原比例，免得永远到不了日出。
+ */
 export function frameSegment(hour: number, frames: LightFrame[]): { a: LightFrame; b: LightFrame; t: number } {
   const h = ((hour % 24) + 24) % 24
   const n = frames.length
@@ -368,7 +394,12 @@ export function frameSegment(hour: number, frames: LightFrame[]): { a: LightFram
   const bHour = i + 1 < n ? b.hour : b.hour + 24
   const hh = h < a.hour ? h + 24 : h
   const span = bHour - a.hour
-  return { a, b, t: span > 0 ? (hh - a.hour) / span : 0 }
+  const raw = span > 0 ? (hh - a.hour) / span : 0
+  const t =
+    b.key === 'sunrise' && span > TWILIGHT
+      ? clamp(1 - ((1 - raw) * span) / TWILIGHT, 0, 1)
+      : raw
+  return { a, b, t }
 }
 
 /**
