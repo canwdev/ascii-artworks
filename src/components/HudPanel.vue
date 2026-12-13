@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 面板脚本：拖拽 + 节流 resize 自适应
-import { computed, defineComponent, h, nextTick, onMounted, ref } from 'vue'
+import { computed, defineComponent, h, nextTick, onMounted, ref, watch } from 'vue'
 import { useDraggable, useEventListener, useFullscreen, useThrottleFn } from '@vueuse/core'
 import { settings, DEFAULT_SETTINGS, DPR_OPTIONS, FPS_OPTIONS } from '../state/config'
 import type { Settings } from '../state/config'
@@ -174,17 +174,23 @@ const { x, y, style } = useDraggable(panelEl, {
 
 const MARGIN = 8
 
-function clampPosition() {
+// 面板是否真正可见：App.vue 用 v-show 控制，初次运行默认是收起的（display: none）
+const visible = computed(() => settings.value.hudEnabled && !settings.value.hidden)
+
+// display: none 时 offsetWidth / offsetHeight 都是 0，此时算出的位置等于「视口宽 - 0」
+// 会把面板整个推出屏幕，所以量不到尺寸就干脆跳过。返回是否真的收进了视口
+function clampPosition(): boolean {
   const el = panelEl.value
-  if (!el) return
+  if (!el || !el.offsetWidth || !el.offsetHeight) return false
   const maxX = Math.max(MARGIN, window.innerWidth - el.offsetWidth - MARGIN)
   const maxY = Math.max(MARGIN, window.innerHeight - el.offsetHeight - MARGIN)
   x.value = Math.min(Math.max(MARGIN, x.value), maxX)
   y.value = Math.min(Math.max(MARGIN, y.value), maxY)
+  return true
 }
 
 function commit() {
-  clampPosition()
+  if (!clampPosition()) return
   settings.value.panelPos = { x: Math.round(x.value), y: Math.round(y.value) }
 }
 
@@ -192,25 +198,38 @@ function commit() {
 const handleResize = useThrottleFn(() => {
   // 换屏 / 改 Windows 缩放后 devicePixelRatio 会变，「自动」括号里的值要跟上
   autoDpr.value = Math.min(window.devicePixelRatio || 1, 2)
-  clampPosition()
-  settings.value.panelPos = { x: Math.round(x.value), y: Math.round(y.value) }
+  commit()
 }, 120)
 useEventListener(window, 'resize', handleResize)
 
-onMounted(async () => {
+// 定位只能在面板显示出来之后做（收起状态下量不到尺寸）。
+// 首次展开时按默认位置落座，之后每次展开再收一次视口（窗口可能变过大小）
+let placed = false
+async function place() {
   await nextTick()
   const el = panelEl.value
-  if (!el) return
-  const saved = settings.value.panelPos
-  if (saved && typeof saved.x === 'number' && typeof saved.y === 'number') {
-    x.value = saved.x
-    y.value = saved.y
-  } else {
-    // 默认：贴着右侧，与收起后的贴边图标（设置按钮）同一水平位置
-    x.value = Math.round(window.innerWidth - el.offsetWidth - MARGIN)
-    y.value = Math.round(window.innerHeight * 0.8 - el.offsetHeight / 2)
+  if (!el || !el.offsetWidth) return
+  if (!placed) {
+    placed = true
+    const saved = settings.value.panelPos
+    if (saved && typeof saved.x === 'number' && typeof saved.y === 'number') {
+      x.value = saved.x
+      y.value = saved.y
+    } else {
+      // 默认：贴着右侧，与收起后的贴边图标（设置按钮）同一水平位置
+      x.value = Math.round(window.innerWidth - el.offsetWidth - MARGIN)
+      y.value = Math.round(window.innerHeight * 0.8 - el.offsetHeight / 2)
+    }
   }
-  clampPosition()
+  commit()
+}
+
+watch(visible, (on) => {
+  if (on) place()
+})
+
+onMounted(() => {
+  if (visible.value) place()
 })
 </script>
 
