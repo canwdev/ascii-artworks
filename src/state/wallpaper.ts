@@ -4,7 +4,7 @@
 // 这样 WE 与浏览器版共用同一条数据通路（settings 是唯一数据源），
 // 也不新增任何 localStorage key。属性声明在同目录的 public/project.json。
 
-import { settings } from './config'
+import { settings, DPR_OPTIONS, FPS_OPTIONS } from './config'
 import type { CelestialMode, LightSetting, SeasonSetting } from './config'
 import { LIGHT_KEYS, SEASON_KEYS } from './palette'
 
@@ -23,19 +23,14 @@ declare global {
   interface Window {
     wallpaperPropertyListener?: WallpaperPropertyListener
     /** 调试用：控制台里看最近一次收到的属性，判断桥到底有没有被调过 */
-    __anemoiWallpaper?: { inWallpaperEngine: boolean; hudVisible: boolean; lastProperties: WeProperties | null }
+    __anemoiWallpaper?: { inWallpaperEngine: boolean; lastProperties: WeProperties | null }
   }
 }
 
 const debug = {
   inWallpaperEngine: false,
-  hudVisible: false,
   lastProperties: null as WeProperties | null,
 }
-
-// combo 的下标 → 真实取值。必须与 public/project.json 里的 options 顺序一致
-const FPS_OPTIONS = [0, 60, 45, 30, 24]
-const DPR_OPTIONS = [1, 1.25, 1.5, 2]
 
 function toNumber(value: unknown): number | null {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null
@@ -53,9 +48,6 @@ function toBool(value: unknown): boolean {
 function clamp(n: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, n))
 }
-
-// HUD 是否可见：只在 WE 模式下有意义，跨多次属性推送要记住
-let hudVisible = false
 
 function parseSeason(value: unknown): SeasonSetting | null {
   const n = toNumber(value)
@@ -113,27 +105,19 @@ function apply(properties: WeProperties) {
 
   if (properties.renderScale) {
     const i = Math.round(toNumber(properties.renderScale.value) ?? DPR_OPTIONS.length - 1)
-    next.maxDpr = DPR_OPTIONS[i] ?? 2
+    next.maxDpr = DPR_OPTIONS[i] ?? 0
   }
 
-  // 面板开关：控制面板 + 贴边齿轮的可见性；打开时直接弹出面板，而不是只留一个图标
-  if (properties.showPanel) setHudVisible(toBool(properties.showPanel.value))
+  // 启用控制面板：只决定面板与贴边齿轮存不存在，不会主动把面板弹出来
+  if (properties.hudEnabled) next.hudEnabled = toBool(properties.hudEnabled.value)
 
-  settings.value = { ...next, hidden: !hudVisible }
-}
-
-/** 整块 HUD（面板与贴边齿轮）的可见性，靠 <html> 上的一个类名控制 */
-function setHudVisible(on: boolean) {
-  hudVisible = on
-  debug.hudVisible = on
-  document.documentElement.classList.toggle('hud-on', on)
+  settings.value = next
 }
 
 function enterWallpaperMode() {
   debug.inWallpaperEngine = true
   if (document.documentElement.classList.contains('is-wallpaper-engine')) return
   document.documentElement.classList.add('is-wallpaper-engine')
-  setHudVisible(false) // 壁纸默认不显示 HUD
 }
 
 /**

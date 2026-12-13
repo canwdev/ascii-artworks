@@ -100,7 +100,6 @@ function onClick() {
     ref="fabEl"
     class="fab"
     :style="style"
-    v-show="settings.hidden"
     type="button"
     title="展开控制面板"
     aria-label="展开控制面板"

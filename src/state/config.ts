@@ -7,6 +7,12 @@ import type { LightKey, SeasonKey } from './palette'
 const STORAGE_KEY = 'anemoi.config.v2'
 const LEGACY_KEY = 'ascii_wheat_wallpaper_config_v1'
 
+// 帧率上限 / 渲染精度的档位表：combo 下标 → 真实取值。
+// 顺序必须与 public/project.json 里 fpsCap / renderScale 的 options 一致，
+// WE 属性面板与网页面板共用这一份映射。
+export const FPS_OPTIONS = [0, 60, 45, 30, 24, 10, 5]
+export const DPR_OPTIONS = [0, 2, 1.5, 1.25, 1, 0.75, 0.5]
+
 export type SeasonSetting = 'auto' | SeasonKey
 export type LightSetting = 'auto' | 'manual' | LightKey
 export type CelestialMode = 'auto' | 'sun' | 'moon' | 'off'
@@ -25,11 +31,12 @@ export interface Settings {
   fontSize: number
   lens: number // 镜头畸变：0 = 不变形，>0 凹（地平线 ∪）、<0 凸（地平线 ∩）
   paused: boolean
-  hidden: boolean
+  hudEnabled: boolean // 是否启用控制面板：关掉 = 面板和贴边齿轮都不存在（WE 属性「启用控制面板」）
+  hidden: boolean // 面板当前是否收起成贴边齿轮；网页与 WE 默认都先显示齿轮
   showTurbine: boolean
   celestial: CelestialMode // auto | sun | moon | off
   fpsCap: number // 0 = 跟随刷新率；其余会吸附到刷新率的整数分之一，节奏才均匀
-  maxDpr: number // 绘制缓冲的 DPR 上限：4K + 高缩放下调低最省 GPU
+  maxDpr: number // 绘制缓冲的 DPR 目标：0 = 自动（跟随屏幕，封顶 2）；其余是绝对值
   panelPos: Pos | null // 像素；null 表示默认位置（右侧贴边、与贴边图标同高）
   fabPos: Pos | null // 像素；null 表示贴右边、距底部 20%
 }
@@ -43,11 +50,12 @@ export const DEFAULT_SETTINGS: Settings = {
   fontSize: 14,
   lens: 0,
   paused: false,
-  hidden: false,
+  hudEnabled: true,
+  hidden: true,
   showTurbine: true,
   celestial: 'auto',
   fpsCap: 0,
-  maxDpr: 2,
+  maxDpr: 0,
   panelPos: null,
   fabPos: null,
 }

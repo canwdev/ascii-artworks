@@ -112,7 +112,7 @@ watch(
   <canvas id="ascii-canvas" ref="canvas" aria-label="anemoi · 一片会呼吸的 ASCII 麦田"></canvas>
 
   <HudPanel
-    v-show="!settings.hidden"
+    v-show="settings.hudEnabled && !settings.hidden"
     :season-key="seasonKey"
     :auto-light-key="autoLight"
     :auto-hour="autoHour"
@@ -121,5 +121,5 @@ watch(
     @reshuffle="reshuffle"
   />
 
-  <FabButton @show="settings.hidden = false" />
+  <FabButton v-show="settings.hudEnabled && settings.hidden" @show="settings.hidden = false" />
 </template>

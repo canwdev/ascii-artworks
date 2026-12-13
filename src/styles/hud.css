@@ -381,9 +381,5 @@ input[type='range']::-moz-range-thumb {
   opacity: 0.92;
 }
 
-/* Wallpaper Engine：HUD 默认整体隐藏（面板 + 贴边齿轮），
-   只有把属性里的「显示控制面板」打开时 `hud-on` 才会出现。 */
-.is-wallpaper-engine:not(.hud-on) .panel,
-.is-wallpaper-engine:not(.hud-on) .fab {
-  display: none !important;
-}
+/* Wallpaper Engine：整块 HUD（面板 + 贴边齿轮）的可见性统由 App.vue 按
+   settings.hudEnabled / settings.hidden 控制，这里不再用类名干预。 */

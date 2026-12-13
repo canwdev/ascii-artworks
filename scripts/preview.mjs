@@ -2,14 +2,20 @@
 // 用本机 Chrome（CDP，无第三方依赖）打开构建产物，把帧渲染固定成等间隔后逐帧截图，
 // 再用 ffmpeg 合成调色板 GIF。默认取「秋 · 晚霞」。
 //
-//   bun run preview:shot                    # → public/preview.gif（640×360, 10fps, 2.4s, 字号 20）
+//   bun run preview:shot                    # → public/preview.gif（640×640, 10fps, 2.4s）
 //   bun run preview:shot --season winter --light night --width 480 --frames 24
 //   bun run preview:shot --url http://localhost:5173/   # 有 dev server 就不用先 build
+//
+// 体积：Steam 创意工坊的预览图硬限制是 < 1 MB（超标会静默丢封面，WE 只弹一句含糊的
+// "Steam 遇到了请求限制"）。所以合成完会按 --max-kb 预算自动降级重编码：
+// 先用满色板，超了就逐级减色 → 关抖动 → 缩输出尺寸，直到落进预算为止。
+// 预算全试完还超就直接抛错，绝不留下一个超限的 preview.gif 让人误发。
+//   --max-kb 960    默认预算（KB，1024 进制）；传 0 关闭自动降级
 //
 // 需要 ffmpeg 在 PATH 上（不引 npm 依赖）。
 
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -38,6 +44,10 @@ const colors = Number(arg('colors', 256))
 const dither = String(arg('dither', 'bayer'))
 const bayerScale = Number(arg('bayer', 1))
 const outArg = arg('out', null)
+
+// 创意工坊预览图 < 1 MB 是硬限制，留点余量
+const maxKb = Number(arg('max-kb', 960))
+const BUDGET = Number.isFinite(maxKb) && maxKb > 0 ? Math.round(maxKb * 1024) : 0
 
 const RENDER_W = Math.round(width * scale)
 const RENDER_H = Math.round((width * OUT_H) / OUT_W * scale)
@@ -171,17 +181,21 @@ const HIDE_UI = `
   })()
 `
 
-async function encodeGif(framesDir, file) {
-  const vf =
-    `scale=${width}:-1:flags=lanczos,split[a][b];` +
-    `[a]palettegen=max_colors=${colors}:stats_mode=full[p];` +
-    `[b][p]paletteuse=dither=${dither}${dither === 'bayer' ? `:bayer_scale=${bayerScale}` : ''}`
+function gifFilter({ width: w, colors: c, dither: d, bayerScale: bs }) {
+  return (
+    `[0:v]scale=${w}:-2:flags=lanczos,split[a][b];` +
+    `[a]palettegen=max_colors=${c}:stats_mode=full[p];` +
+    `[b][p]paletteuse=dither=${d}${d === 'bayer' ? `:bayer_scale=${bs}` : ''}`
+  )
+}
+
+async function encodeGif(framesDir, file, cfg) {
   const proc = Bun.spawn(
     [
       'ffmpeg', '-hide_banner', '-loglevel', 'error', '-y',
       '-framerate', String(fps),
       '-i', join(framesDir, 'f%03d.png'),
-      '-vf', vf,
+      '-vf', gifFilter(cfg),
       '-loop', '0',
       file,
     ],
@@ -189,6 +203,49 @@ async function encodeGif(framesDir, file) {
   )
   const code = await proc.exited
   if (code !== 0) throw new Error('ffmpeg 合成 GIF 失败（确认 ffmpeg 在 PATH 上）')
+  return (await stat(file)).size
+}
+
+// 降级阶梯：先减色（几乎看不出），再关抖动（观感略平但压缩率高），最后才缩尺寸
+function buildLadder(base) {
+  const steps = []
+  const colorSteps = [256, 224, 192, 160, 128, 112, 96, 80, 64, 48, 32]
+    .filter((c) => c <= base.colors)
+  if (!colorSteps.includes(base.colors)) colorSteps.unshift(base.colors)
+  for (const c of colorSteps) steps.push({ ...base, colors: c })
+  for (const c of [96, 64]) if (c < base.colors) steps.push({ ...base, colors: c, dither: 'none' })
+  const widths = [0.9, 0.8, 0.7, 0.6]
+    .map((s) => Math.round((base.width * s) / 2) * 2)
+    .filter((w) => w < base.width)
+  for (const w of widths) {
+    for (const c of [Math.min(base.colors, 128), 96, 64]) steps.push({ ...base, colors: c, width: w })
+    steps.push({ ...base, colors: 64, dither: 'none', width: w })
+  }
+  return steps
+}
+
+async function encodeWithBudget(framesDir, file, base) {
+  const steps = BUDGET ? buildLadder(base) : [base]
+  const tmp = `${file}.tmp.gif`
+  let best = null
+  for (let i = 0; i < steps.length; i++) {
+    const cfg = steps[i]
+    const bytes = await encodeGif(framesDir, tmp, cfg)
+    if (!best || bytes < best.bytes) best = { bytes, cfg }
+    if (BUDGET && bytes > BUDGET) {
+      if (i + 1 < steps.length) {
+        console.log(`   ${Math.round(bytes / 1024)} KB 超预算，降到 ${steps[i + 1].colors} 色 / ${steps[i + 1].width}px …`)
+      }
+      continue
+    }
+    await rename(tmp, file)
+    return { bytes, cfg, attempts: i + 1 }
+  }
+  await rm(tmp, { force: true })
+  throw new Error(
+    `GIF 压不到 ${Math.round(BUDGET / 1024)} KB 以内（最小 ${Math.round(best.bytes / 1024)} KB）。` +
+      `减 --frames / --fps / --width，或放宽 --max-kb（但创意工坊上限是 1 MB）。`,
+  )
 }
 
 async function main() {
@@ -241,9 +298,16 @@ async function main() {
 
     const file = outArg ? String(outArg) : join(import.meta.dir, '..', 'public', 'preview.gif')
     await mkdir(dirname(file), { recursive: true })
-    await encodeGif(framesDir, file)
-    const kb = Math.round((await readFile(file)).length / 1024)
-    console.log(`→ ${file}  (${width}px, ${frames} 帧 @ ${fps}fps, 字号 ${density}, ${kb} KB, ${season} · ${light})`)
+    const { bytes, cfg, attempts } = await encodeWithBudget(framesDir, file, {
+      width,
+      colors,
+      dither,
+      bayerScale,
+    })
+    const kb = Math.round(bytes / 1024)
+    const fit = BUDGET ? `≤ ${Math.round(BUDGET / 1024)} KB 预算, ${attempts} 次尝试` : '未设预算'
+    console.log(`→ ${file}  (${cfg.width}px, ${frames} 帧 @ ${fps}fps, 字号 ${density}, ${kb} KB, ${cfg.colors} 色, ${fit}, ${season} · ${light})`)
+    if (BUDGET && bytes > 1024 * 1024) console.warn('⚠ 仍然超过 1 MB，创意工坊会拒绝这张封面')
   } finally {
     proc.kill()
     await rm(profile, { recursive: true, force: true }).catch(() => {})

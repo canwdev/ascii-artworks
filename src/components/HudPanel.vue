@@ -2,7 +2,7 @@
 // 面板脚本：拖拽 + 节流 resize 自适应
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useDraggable, useEventListener, useFullscreen, useThrottleFn } from '@vueuse/core'
-import { settings, DEFAULT_SETTINGS } from '../state/config'
+import { settings, DEFAULT_SETTINGS, DPR_OPTIONS, FPS_OPTIONS } from '../state/config'
 import { SEASONS, LIGHTS, LIGHT_HOURS, SEASON_KEYS, LIGHT_KEYS } from '../state/palette'
 import type { LightKey, SeasonKey } from '../state/palette'
 import { formatClock } from '../state/auto'
@@ -41,6 +41,40 @@ const windLabel = computed(() => (calmWind.value ? '无风' : settings.value.win
 const lensLabel = computed(() =>
   Math.abs(settings.value.lens) < 0.005 ? '畸变' : settings.value.lens > 0 ? '凹' : '凸',
 )
+
+// 帧率上限 / 渲染精度：档位与 WE 属性面板完全一致（映射表在 state/config.ts）
+const FPS_LABELS = ['不限', '60', '45', '30', '24', '10', '5']
+
+// 「自动」实际会选中哪个 DPR：与 engine.resize() 里的公式保持一致（min(设备 DPR, 2)）。
+// 用 ref 是因为换屏 / 改缩放后 devicePixelRatio 会变，标签要跟着变
+const autoDpr = ref(Math.min(window.devicePixelRatio || 1, 2))
+
+function formatDpr(v: number): string {
+  return Number.isInteger(v) ? v.toFixed(1) : String(v)
+}
+
+const dprLabels = computed(() =>
+  DPR_OPTIONS.map((v) => (v > 0 ? formatDpr(v) : `自动（${formatDpr(autoDpr.value)}）`)),
+)
+
+function pickIndex(list: number[], v: number): string {
+  const i = list.indexOf(v)
+  return String(i < 0 ? 0 : i)
+}
+
+const fpsPick = computed({
+  get: () => pickIndex(FPS_OPTIONS, settings.value.fpsCap),
+  set: (v: string) => {
+    settings.value.fpsCap = FPS_OPTIONS[Number(v)] ?? 0
+  },
+})
+
+const dprPick = computed({
+  get: () => pickIndex(DPR_OPTIONS, settings.value.maxDpr),
+  set: (v: string) => {
+    settings.value.maxDpr = DPR_OPTIONS[Number(v)] ?? 0
+  },
+})
 
 const panelEl = ref<HTMLDivElement | null>(null)
 const gripEl = ref<HTMLDivElement | null>(null)
@@ -86,6 +120,8 @@ function resetSettings() {
 
 // resize 时把面板收回视口；节流 120ms，避免拖动窗口时每帧重排
 const handleResize = useThrottleFn(() => {
+  // 换屏 / 改 Windows 缩放后 devicePixelRatio 会变，「自动」括号里的值要跟上
+  autoDpr.value = Math.min(window.devicePixelRatio || 1, 2)
   clampPosition()
   settings.value.panelPos = { x: Math.round(x.value), y: Math.round(y.value) }
 }, 120)
@@ -223,6 +259,26 @@ onMounted(async () => {
       <span>天体</span>
       <span class="switch" :class="{ on: celestialOn }" aria-hidden="true"><i></i></span>
     </button>
+
+    <div class="sep"></div>
+
+    <label class="field" title="帧率上限：不限 = 跟随刷新率；其余吸附到刷新率的整数分之一，节奏才均匀">
+      <span>帧率</span>
+      <span class="pick">
+        <select v-model="fpsPick" aria-label="帧率上限">
+          <option v-for="(label, i) in FPS_LABELS" :key="label" :value="String(i)">{{ label }}</option>
+        </select>
+      </span>
+    </label>
+
+    <label class="field" title="渲染精度：自动 = 跟随屏幕 DPR（封顶 2）；其余是绝对 DPR——高于屏幕原生就是超采样（更锐），低于就是降采样（更省 GPU）">
+      <span>精度</span>
+      <span class="pick">
+        <select v-model="dprPick" aria-label="渲染精度">
+          <option v-for="(label, i) in dprLabels" :key="label" :value="String(i)">{{ label }}</option>
+        </select>
+      </span>
+    </label>
 
     <div class="sep"></div>
 

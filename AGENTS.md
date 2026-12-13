@@ -42,6 +42,7 @@
 6. **类型保持干净**：`strict` 全开，`bun run build` 先跑 `vue-tsc`；不要用 `any` / `@ts-ignore` 压错误。
 7. **不要提交 `dist/`、`node_modules/`、截图**（已在 `.gitignore`）。
 8. 文案用简体中文，UI 保持极简；新增控件优先复用面板与图标的现有样式。
+9. **`preview.gif` 必须 < 1 MB**：Steam 创意工坊的封面硬限制，超了会被静默丢弃（WE 只弹一句误导性的“Steam 遇到了请求限制”）。`bun run preview:shot` 自带体积预算（`--max-kb`，默认 960）会自动降级重编码，别绕过它手工塞大图。
 
 ## 提交与发布
 

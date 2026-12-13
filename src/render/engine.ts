@@ -148,7 +148,8 @@ export class AnemoiEngine {
   frame: number
   grid: Grid
   glyphIndex!: GlyphIndex
-  /** 绘制缓冲的 DPR 上限（壁纸里 4K + 高缩放时调低最省 GPU） */
+  /** 绘制缓冲的 DPR 目标：0 = 自动（跟随屏幕 DPR，封顶 2）；其余是绝对值，
+   *  > 屏幕 DPR = 超采样（字更锐）、< 屏幕 DPR = 主动降采样（省 GPU） */
   maxDpr: number
   /** 帧率上限：0 = 跟随刷新率 */
   fpsCap: number
@@ -177,12 +178,12 @@ export class AnemoiEngine {
   private _probeStart: number
   private _probeFrames: number
   private _lastRender: number
+  private _timer: number
   private _atlasKey!: string
   private _cleanup: () => void
-  // 低频随机事件：流星 / 鸟群 / 阵风
+  // 低频随机事件：流星 / 鸟群
   private _evRng: Rng
   private _eventTimer: number
-  private _gust: number
   // 自动涟漪：不在事件表里，频率高得多
   private _rippleTimer: number
   // 草地稀疏度的种子扰动（秋季不该每屏都一样密）
@@ -198,6 +199,8 @@ export class AnemoiEngine {
   // 上下文丢失期间不跑帧；恢复后按丢失前是否在跑来决定是否重启
   private _gpuLost: boolean
   private _wantRun: boolean
+  /** 暂停帧的脏标记：为 false 表示画面自上次绘制以来没有任何变化，可以整帧跳过 */
+  private _dirty: boolean
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
@@ -224,8 +227,10 @@ export class AnemoiEngine {
     this._probeStart = 0
     this._probeFrames = 0
     this._lastRender = 0
+    this._timer = 0
     this._gpuLost = false
     this._wantRun = false
+    this._dirty = true
     this.grid = { cols: 1, rows: 1, horizonRow: 1 }
 
     this.palette = cloneSeasonLight(this.seasonKey, lightAt(this.hour))
@@ -254,7 +259,6 @@ export class AnemoiEngine {
     this._evRng = stream(0, 'events')
     this._eventTimer = 0
     this._rippleTimer = 0
-    this._gust = 0
     this._sparsityJitter = 1
 
     this.initGpu()
@@ -316,8 +320,7 @@ export class AnemoiEngine {
   private handleContextLost(e: Event) {
     e.preventDefault()
     this._gpuLost = true
-    if (this.rafId) cancelAnimationFrame(this.rafId)
-    this.rafId = 0
+    this.cancelHandles()
   }
 
   /** 上下文恢复：整套重建，并把这一屏的种子重新写回去，画面接得上而不是换一屏 */
@@ -340,6 +343,7 @@ export class AnemoiEngine {
    */
   setSeed(seed: number) {
     this.seed = seed >>> 0
+    this._dirty = true
 
     // 天空：云型 + 云量阈值 + 远山的主频 / 相位 / 峰高
     const skyRng = stream(this.seed, 'sky')
@@ -372,7 +376,6 @@ export class AnemoiEngine {
     this._eventTimer = range(this._evRng, 5, 14)
     // 自动涟漪比「惊喜」勤得多：无人交互时，田里也一直有水纹自己散开
     this._rippleTimer = range(this._evRng, 6, 16)
-    this._gust = 0
   }
 
   /** 换一屏（面板上的「重新洗牌」） */
@@ -385,7 +388,13 @@ export class AnemoiEngine {
   resize() {
     const w = window.innerWidth
     const h = window.innerHeight
-    this.dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr)
+    // 屏幕原生 DPR（缩放 150% 就是 1.5）
+    const native = window.devicePixelRatio || 1
+    // maxDpr = 0 时是自动：跟随屏幕，封顶 2（原来的 min(devicePixelRatio, 2) 行为，
+    // 高缩放屏保持原生锐度，100% 缩放的屏不会无谓地开超采样）
+    const target = this.maxDpr > 0 ? this.maxDpr : Math.min(native, 2)
+    this.dpr = Math.max(0.5, Math.min(3, target))
+    this._dirty = true
     this.renderer.setPixelRatio(this.dpr)
     this.renderer.setSize(w, h, false)
     this.canvas.style.width = w + 'px'
@@ -472,6 +481,8 @@ export class AnemoiEngine {
   }
 
   applyPaletteUniforms() {
+    // 调色板 / 曝光变化会改到画面，暂停时也要放行这一帧
+    this._dirty = true
     const raw = this.palette
     // 天体高度带动的曝光：只调制「受光量」，不改色相
     const lift = this.exposure
@@ -610,13 +621,12 @@ export class AnemoiEngine {
   /* ---------------- 低频随机事件 ---------------- */
 
   /**
-   * 每 25~85 秒掷一次：夜里可能是流星，其余时候可能是鸟群飞过，
-   * 风不小的时候也可能只是一阵风（`_gust` 指数衰减，约 2.5 秒收回去）。
+   * 每 25~85 秒掷一次：夜里可能是流星，其余时候可能是鸟群飞过。
+   * 掷空的时候什么也不发生——不硬凑事件，画面才有安静的时候。
    * 事件只在 fps 的 step 上走，暂停时不会凭空发作。
    */
   private updateEvents(step: number) {
     if (step <= 0) return
-    this._gust *= Math.exp(-step / 2.4)
 
     // 自动涟漪：田里自己起一圈。比「惊喜事件」勤很多，画面在没人动的时候也一直有动静
     this._rippleTimer -= step
@@ -633,17 +643,18 @@ export class AnemoiEngine {
     const roll = this._evRng()
     if (night && roll < 0.4) this.entities.spawnMeteor()
     else if (roll < 0.78) this.entities.spawnFlock()
-    else if (Math.abs(this.windSpeed) > 0.12) this._gust = 1
   }
 
   /* ---------------- 交互 ---------------- */
 
   setWindSpeed(v: number) {
     this.windSpeed = v
+    this._dirty = true
   }
 
   setWaveAmp(v: number) {
     this.waveAmp = v
+    this._dirty = true
   }
 
   setDensity(fontSize: number) {
@@ -655,6 +666,7 @@ export class AnemoiEngine {
   /** 镜头畸变：0 = 不变；>0 凹（地平线弯成 ∪），<0 凸（弯成 ∩）；只弯竖直方向，不动竖边 */
   setLens(v: number) {
     this.ascii.uniforms.uLens.value = Math.max(-0.6, Math.min(0.6, v))
+    this._dirty = true
   }
 
   /**
@@ -663,13 +675,30 @@ export class AnemoiEngine {
    * 而不是 2.5 帧一次那种忽快忽慢的节奏。
    */
   setFpsCap(cap: number) {
+    const before = this.timerMode()
     this.fpsCap = Math.max(0, cap || 0)
     this.applyFrameGate()
+    // 驱动方式换了（rAF ⇄ 定时器）就换掉已经排上的回调：
+    // 时间基准也一起重置，别让 rAF 的时间戳和定时器混着算出一大段 dt
+    if (this.timerMode() !== before && this._wantRun) {
+      this.cancelHandles()
+      this.lastTs = 0
+      this._lastRender = 0
+      // 重新测刷新率：定时器模式下探针不跑，回到 rAF 时要重新对齐
+      this._probeStart = 0
+      this._probeFrames = 0
+      this._dirty = true
+      this.arm()
+    }
   }
 
-  /** 绘制缓冲的 DPR 上限（0.5 ~ 3）。壁纸默认 2；4K + 高缩放时建议 1 或 1.25 */
+  /**
+   * 绘制缓冲的 DPR 目标。0 = 自动（跟随屏幕 DPR，封顶 2）。
+   * 非 0 是绝对值：在 100% 缩放的屏上选 1.5 / 2.0 就是超采样（字形明显更锐），
+   * 在高缩放屏上选 1.0 就是主动降采样（填充率直接降四倍）。
+   */
   setMaxDpr(max: number) {
-    const next = Math.max(0.5, Math.min(3, max || 1))
+    const next = max > 0 ? Math.max(0.5, Math.min(3, max)) : 0
     if (Math.abs(next - this.maxDpr) < 1e-3) return
     this.maxDpr = next
     this.resize()
@@ -691,10 +720,12 @@ export class AnemoiEngine {
 
   setShowTurbine(on: boolean) {
     this.showTurbine = !!on
+    this._dirty = true
   }
 
   setCelestial(mode: CelestialMode) {
     this.celestial = mode || 'auto'
+    this._dirty = true
   }
 
   pointerMove(nx: number, ny: number) {
@@ -708,16 +739,19 @@ export class AnemoiEngine {
     this.pointer.x = nx
     this.pointer.y = ny
     this.pointer.active = true
+    this._dirty = true
   }
 
   pointerLeave() {
     this.pointer.active = false
+    this._dirty = true
   }
 
   pointerDown(nx: number, ny: number) {
     this.pointer.x = nx
     this.pointer.y = ny
     this.pointer.active = true
+    this._dirty = true
     // 一次点击就是一串波：环数、速度、亮度、水纹形态都在这里随机（1.1 是基准强度）
     this.entities.addRipple(nx, ny, 1.1)
     // 溅起的草粒也随机：4~10 颗，不再是固定 8 颗
@@ -758,16 +792,55 @@ export class AnemoiEngine {
 
   start() {
     this._wantRun = true
+    // 恢复播放时先画一帧，即便当前是暂停状态（暂停期间可能整帧被跳过）
+    this._dirty = true
     // 上下文丢失期间不能跑：renderer 已经不可用
-    if (this.rafId || this._gpuLost) return
+    if (this.rafId || this._timer || this._gpuLost) return
     this.lastTs = 0
     this._lastRender = 0
-    const loop = (ts: number) => {
-      this.rafId = requestAnimationFrame(loop)
+    this.arm()
+  }
 
-      // 上下文丢了就不要再调用 render：tick 里所有 uniform 写入都是无意义的
-      if (this._gpuLost) return
+  /**
+   * 低帧率档（≤10fps）不再跟着垂直同步空转：改用定时器按需要的节奏唤醒，
+   * 两次唤醒之间浏览器可以真正空闲（rAF 每秒钟会醒 60~144 次，只为立刻 return）。
+   * 高帧率仍走 rAF，能对齐垂直同步，不会因为定时器漂移而抖动。
+   */
+  private timerMode(): boolean {
+    return this.fpsCap > 0 && this.fpsCap <= 10
+  }
 
+  private cancelHandles() {
+    if (this.rafId) cancelAnimationFrame(this.rafId)
+    this.rafId = 0
+    if (this._timer) clearTimeout(this._timer)
+    this._timer = 0
+  }
+
+  /** 排下一帧：rAF 与定时器二选一 */
+  private arm() {
+    if (!this._wantRun || this._gpuLost) return
+    if (this.timerMode()) {
+      // 定时器模式不再吸附到刷新率的整数分之一：直接按请求的帧率走
+      this._timer = window.setTimeout(() => {
+        this._timer = 0
+        this.frameStep(performance.now())
+      }, Math.max(16, 1000 / this.fpsCap))
+      return
+    }
+    this.rafId = requestAnimationFrame((ts) => {
+      this.rafId = 0
+      this.frameStep(ts)
+    })
+  }
+
+  private frameStep(ts: number) {
+    // 上下文丢了就不要再调用 render：tick 里所有 uniform 写入都是无意义的
+    if (this._gpuLost) return
+
+    if (this.timerMode()) {
+      this.renderFrame(ts)
+    } else {
       // 刷新率探针：只数 rAF 回调，不受帧率上限影响；探到之后才把上限算成整数分之一
       if (this._probeFrames < 20) {
         if (!this._probeStart) {
@@ -785,23 +858,26 @@ export class AnemoiEngine {
       }
 
       // 限帧：离上一帧还不够一个间隔就只排下一帧，不推进时间（dt 按真实时间算，速度不变）
-      if (this._frameInterval > 0 && this._lastRender > 0 && ts - this._lastRender < this._frameInterval - 1) {
-        return
-      }
-      this._lastRender = ts
-
-      if (!this.lastTs) this.lastTs = ts
-      const dt = Math.min((ts - this.lastTs) / 1000, 0.05)
-      this.lastTs = ts
-      this.tick(dt)
+      const gated = this._frameInterval > 0 && this._lastRender > 0 && ts - this._lastRender < this._frameInterval - 1
+      if (!gated) this.renderFrame(ts)
     }
-    this.rafId = requestAnimationFrame(loop)
+
+    this.arm()
+  }
+
+  private renderFrame(ts: number) {
+    this._lastRender = ts
+    if (!this.lastTs) this.lastTs = ts
+    // dt 的上限要跟着帧率放开：5fps 下一帧就隔了 0.2s，卡在 0.05 会让动画只跑四分之一速
+    const maxDt = this.fpsCap > 0 ? Math.max(0.05, 1.5 / this.fpsCap) : 0.05
+    const dt = Math.min((ts - this.lastTs) / 1000, maxDt)
+    this.lastTs = ts
+    this.tick(dt)
   }
 
   stop() {
     this._wantRun = false
-    if (this.rafId) cancelAnimationFrame(this.rafId)
-    this.rafId = 0
+    this.cancelHandles()
     this._lastRender = 0
   }
 
@@ -818,20 +894,22 @@ export class AnemoiEngine {
     // 时刻 / 调色板 / 天体光影每帧推一次：光影是连续渐变的，随时刻一直走
     this.updateLighting(dt)
 
+    // 暂停且画面没有任何变化（没动鼠标、没拖滑块、换季淡入也结束了）：
+    // 这一帧与上一帧逐像素相同，连 render 都不必跑。所有会改变画面的入口都会置 _dirty
+    if (this.paused && !this._dirty) return
+
     this.pointer.vx *= 0.88
-    // 阵风：风力的短时加成，草、风机、云、萤火会被一起推一把
-    const wind = this.windSpeed * (1 + this._gust * 0.55)
     this.updateEvents(step)
     const p = this.palette
     this.entities.update(step, {
       time: this.time,
-      windSpeed: wind,
+      windSpeed: this.windSpeed,
       palette: p,
       season: this.season,
     })
 
     this.U.uTime.value = this.time
-    this.U.uWindSpeed.value = wind
+    this.U.uWindSpeed.value = this.windSpeed
     this.U.uWaveAmp.value = this.waveAmp
 
     const ptr = this.U.uPointer.value
@@ -843,7 +921,7 @@ export class AnemoiEngine {
 
     const ripples = this.entities.ripples
     const count = Math.min(ripples.length, MAX_RIPPLES)
-    const windPull = Math.min(1, Math.abs(wind) * 0.5)
+    const windPull = Math.min(1, Math.abs(this.windSpeed) * 0.5)
     for (let i = 0; i < count; i++) {
       const rp = ripples[i]
       // 点亮曲线：出生即亮、中段最亮、末段收回。
@@ -857,6 +935,7 @@ export class AnemoiEngine {
     this.U.uRippleCount.value = count
 
     this.render()
+    this._dirty = false
     this.frame++
   }
 
