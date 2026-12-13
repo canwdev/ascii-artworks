@@ -5,7 +5,9 @@
 import * as THREE from 'three'
 import type { UniformMap } from './types'
 
-const CAPACITY = 2400
+// 实例上限：4K + 最小密度（约 9 万格）时天气 / 萤火 / 星点加起来会接近两千，
+// 再加上鸟群、流星、溅起的草粒，留到 4096 才不会被静默截断
+const CAPACITY = 4096
 
 const SPRITE_VS = /* glsl */ `
 in vec2 aCorner;
@@ -99,6 +101,11 @@ export function makeSprites(U: UniformMap): SpriteLayer {
     material,
     upload(list) {
       const n = Math.min(list.length / 7, CAPACITY)
+      // 一帧里没有精灵就不必上传任何东西（空数组时也不要留 updateRange）
+      if (n <= 0) {
+        geo.instanceCount = 0
+        return 0
+      }
       for (let i = 0; i < n; i++) {
         const o = i * 7
         cell[i * 2] = list[o]
@@ -109,6 +116,16 @@ export function makeSprites(U: UniformMap): SpriteLayer {
         color[i * 3 + 2] = list[o + 5]
         glow[i] = list[o + 6]
       }
+      // 缓冲按 CAPACITY 预分配，只上传真正用到的前缀：
+      // 否则每帧要把整块（几千个实例）重推一次，而实际只用了前几百个
+      aCell.clearUpdateRanges()
+      aCell.addUpdateRange(0, n * 2)
+      aGlyph.clearUpdateRanges()
+      aGlyph.addUpdateRange(0, n)
+      aColor.clearUpdateRanges()
+      aColor.addUpdateRange(0, n * 3)
+      aGlow.clearUpdateRanges()
+      aGlow.addUpdateRange(0, n)
       aCell.needsUpdate = true
       aGlyph.needsUpdate = true
       aColor.needsUpdate = true

@@ -9,6 +9,10 @@
   --ink: #f4e8d3;
   --ink-dim: rgba(244, 232, 211, 0.52);
   --accent: #f4b942;
+  /* HUD 的整体缩放：所有面板尺寸都乘上它。
+     WE 里 devicePixelRatio 恒为 1，4K 屏的 CSS 像素只有标准屏的一半，
+     固定的 px 面板会缩成一小块。由 engine.resize() 按 1920×1080 基准写入（1~2） */
+  --hud: 1;
 }
 
 * {
@@ -43,15 +47,15 @@ body,
   left: 0;
   top: 0;
   z-index: 30;
-  width: 176px;
+  width: calc(176px * var(--hud));
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 4px 11px 9px;
-  border-radius: 14px;
+  gap: calc(8px * var(--hud));
+  padding: calc(4px * var(--hud)) calc(11px * var(--hud)) calc(9px * var(--hud));
+  border-radius: calc(14px * var(--hud));
   background: linear-gradient(172deg, var(--panel-top) 0%, var(--panel-mid) 56%, var(--panel-bot) 100%);
-  border: 1px solid var(--panel-border);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+  border: calc(1px * var(--hud)) solid var(--panel-border);
+  box-shadow: 0 calc(12px * var(--hud)) calc(32px * var(--hud)) rgba(0, 0, 0, 0.42);
   touch-action: none;
 }
 
@@ -59,21 +63,21 @@ body,
   position: relative;
   display: flex;
   align-items: stretch;
-  height: 19px;
-  margin-bottom: 2px;
+  height: calc(19px * var(--hud));
+  margin-bottom: calc(2px * var(--hud));
 }
 
 .corner {
   position: absolute;
   top: 0;
-  right: -6px;
-  width: 22px;
-  height: 18px;
+  right: calc(-6px * var(--hud));
+  width: calc(22px * var(--hud));
+  height: calc(18px * var(--hud));
   display: grid;
   place-items: center;
   padding: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: calc(6px * var(--hud));
   background: transparent;
   color: var(--ink-dim);
   cursor: pointer;
@@ -87,31 +91,31 @@ body,
 
 /* 左上角的 GitHub 图标 */
 .corner.left {
-  left: -6px;
+  left: calc(-6px * var(--hud));
   right: auto;
   text-decoration: none;
   z-index: 1;
 }
 
 .corner.left svg {
-  width: 12px;
-  height: 12px;
+  width: calc(12px * var(--hud));
+  height: calc(12px * var(--hud));
 }
 
 .corner svg {
-  width: 11px;
-  height: 11px;
+  width: calc(11px * var(--hud));
+  height: calc(11px * var(--hud));
 }
 
 .grip {
   flex: 1;
   /* 两侧留白，避免握柄盖住左右两个角按钮（否则会吞掉点击） */
-  margin: 0 20px;
+  margin: 0 calc(20px * var(--hud));
   display: flex;
   align-items: center;
   justify-content: center;
   /* 顶部握柄兼日期标签：等宽数字，换日时不会左右跳 */
-  font-size: 10px;
+  font-size: calc(10px * var(--hud));
   letter-spacing: 0.08em;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -122,14 +126,14 @@ body,
 
 .field {
   display: grid;
-  grid-template-columns: 34px 1fr;
+  grid-template-columns: calc(34px * var(--hud)) 1fr;
   align-items: center;
-  gap: 6px;
+  gap: calc(6px * var(--hud));
 }
 
 .field > span:first-child,
 .slider > span {
-  font-size: 10.5px;
+  font-size: calc(10.5px * var(--hud));
   letter-spacing: 0.06em;
   color: var(--ink-dim);
   white-space: nowrap;
@@ -144,13 +148,13 @@ body,
   width: 100%;
   appearance: none;
   -webkit-appearance: none;
-  padding: 4px 16px 4px 7px;
-  border-radius: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: calc(4px * var(--hud)) calc(16px * var(--hud)) calc(4px * var(--hud)) calc(7px * var(--hud));
+  border-radius: calc(7px * var(--hud));
+  border: calc(1px * var(--hud)) solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.07);
   color: var(--ink);
   font: inherit;
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--hud));
   line-height: 1.2;
   cursor: pointer;
   text-overflow: ellipsis;
@@ -163,8 +167,8 @@ body,
 }
 
 .pick select:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: 1px;
+  outline: calc(1px * var(--hud)) solid var(--accent);
+  outline-offset: calc(1px * var(--hud));
 }
 
 .pick option {
@@ -175,27 +179,27 @@ body,
 .pick::after {
   content: '';
   position: absolute;
-  right: 7px;
+  right: calc(7px * var(--hud));
   top: 50%;
-  width: 4px;
-  height: 4px;
-  border-right: 1px solid var(--ink-dim);
-  border-bottom: 1px solid var(--ink-dim);
+  width: calc(4px * var(--hud));
+  height: calc(4px * var(--hud));
+  border-right: calc(1px * var(--hud)) solid var(--ink-dim);
+  border-bottom: calc(1px * var(--hud)) solid var(--ink-dim);
   transform: translateY(-70%) rotate(45deg);
   pointer-events: none;
 }
 
 .sep {
-  height: 1px;
-  margin: 1px 0;
+  height: calc(1px * var(--hud));
+  margin: calc(1px * var(--hud)) 0;
   background: rgba(255, 255, 255, 0.08);
 }
 
 .slider {
   display: grid;
-  grid-template-columns: 34px 1fr;
+  grid-template-columns: calc(34px * var(--hud)) 1fr;
   align-items: center;
-  gap: 6px;
+  gap: calc(6px * var(--hud));
 }
 
 /* 时刻标签：等宽数字，拖滑块时不会左右抖 */
@@ -208,8 +212,8 @@ input[type='range'] {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 3px;
-  border-radius: 999px;
+  height: calc(3px * var(--hud));
+  border-radius: calc(999px * var(--hud));
   background: rgba(255, 255, 255, 0.16);
   outline: none;
   cursor: pointer;
@@ -218,12 +222,12 @@ input[type='range'] {
 input[type='range']::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 9px;
-  height: 9px;
+  width: calc(9px * var(--hud));
+  height: calc(9px * var(--hud));
   border: none;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 6px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 0 calc(6px * var(--hud)) rgba(0, 0, 0, 0.45);
   transition: transform 0.15s ease;
 }
 
@@ -246,16 +250,16 @@ input[type='range']:disabled::-webkit-slider-thumb:hover {
 }
 
 input[type='range']::-moz-range-thumb {
-  width: 9px;
-  height: 9px;
+  width: calc(9px * var(--hud));
+  height: calc(9px * var(--hud));
   border: none;
   border-radius: 50%;
   background: var(--accent);
 }
 
 input[type='range']::-moz-range-thumb {
-  width: 9px;
-  height: 9px;
+  width: calc(9px * var(--hud));
+  height: calc(9px * var(--hud));
   border: none;
   border-radius: 50%;
   background: var(--accent);
@@ -271,7 +275,7 @@ input[type='range']::-moz-range-thumb {
   background: none;
   color: var(--ink-dim);
   font: inherit;
-  font-size: 10.5px;
+  font-size: calc(10.5px * var(--hud));
   letter-spacing: 0.06em;
   cursor: pointer;
 }
@@ -282,19 +286,19 @@ input[type='range']::-moz-range-thumb {
 
 .switch {
   position: relative;
-  width: 26px;
-  height: 14px;
-  border-radius: 999px;
+  width: calc(26px * var(--hud));
+  height: calc(14px * var(--hud));
+  border-radius: calc(999px * var(--hud));
   background: rgba(255, 255, 255, 0.16);
   transition: background 0.18s ease;
 }
 
 .switch i {
   position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 10px;
-  height: 10px;
+  top: calc(2px * var(--hud));
+  left: calc(2px * var(--hud));
+  width: calc(10px * var(--hud));
+  height: calc(10px * var(--hud));
   border-radius: 50%;
   background: var(--ink);
   transition: transform 0.18s ease, background 0.18s ease;
@@ -305,23 +309,23 @@ input[type='range']::-moz-range-thumb {
 }
 
 .switch.on i {
-  transform: translateX(12px);
+  transform: translateX(calc(12px * var(--hud)));
   background: var(--panel-solid);
 }
 
 .actions {
   display: flex;
-  gap: 6px;
+  gap: calc(6px * var(--hud));
 }
 
 .icon-btn {
   flex: 1;
   text-decoration: none;
-  height: 24px;
+  height: calc(24px * var(--hud));
   display: grid;
   place-items: center;
-  border-radius: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: calc(7px * var(--hud));
+  border: calc(1px * var(--hud)) solid rgba(255, 255, 255, 0.1);
   background: rgba(255, 255, 255, 0.05);
   color: var(--ink-dim);
   cursor: pointer;
@@ -339,8 +343,8 @@ input[type='range']::-moz-range-thumb {
 }
 
 .icon-btn svg {
-  width: 12px;
-  height: 12px;
+  width: calc(12px * var(--hud));
+  height: calc(12px * var(--hud));
 }
 
 /* ---------- 收起后的贴边图标 ---------- */
@@ -350,14 +354,14 @@ input[type='range']::-moz-range-thumb {
   left: 0;
   top: 0;
   z-index: 40;
-  width: 34px;
-  height: 34px;
+  width: calc(34px * var(--hud));
+  height: calc(34px * var(--hud));
   display: grid;
   place-items: center;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: calc(1px * var(--hud)) solid rgba(255, 255, 255, 0.16);
   background: rgba(10, 8, 6, 0.28);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 calc(6px * var(--hud)) calc(18px * var(--hud)) rgba(0, 0, 0, 0.35), 0 0 0 calc(1px * var(--hud)) rgba(0, 0, 0, 0.18);
   color: var(--ink);
   opacity: 0.35;
   cursor: grab;
@@ -376,8 +380,8 @@ input[type='range']::-moz-range-thumb {
 }
 
 .fab svg {
-  width: 15px;
-  height: 15px;
+  width: calc(15px * var(--hud));
+  height: calc(15px * var(--hud));
   opacity: 0.92;
 }
 

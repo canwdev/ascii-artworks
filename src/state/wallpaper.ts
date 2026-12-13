@@ -86,7 +86,7 @@ function apply(properties: WeProperties) {
   if (amp !== null) next.waveAmp = clamp(amp, 0.3, 2.2)
 
   const fontSize = toNumber(properties.fontSize?.value)
-  if (fontSize !== null) next.fontSize = clamp(Math.round(fontSize), 11, 20)
+  if (fontSize !== null) next.fontSize = clamp(Math.round(fontSize), 6, 24)
 
   const lens = toNumber(properties.lens?.value)
   if (lens !== null) next.lens = clamp(lens, -0.4, 0.6)

@@ -112,10 +112,10 @@ function commit() {
   settings.value.panelPos = { x: Math.round(x.value), y: Math.round(y.value) }
 }
 
-// 恢复默认设置，但保留面板 / 贴边图标的位置
+// 恢复默认设置：保留面板 / 贴边图标的位置与当前的展开状态（点重置不应该把面板收起来）
 function resetSettings() {
-  const { panelPos, fabPos } = settings.value
-  settings.value = { ...DEFAULT_SETTINGS, panelPos, fabPos }
+  const { panelPos, fabPos, hidden, hudEnabled } = settings.value
+  settings.value = { ...DEFAULT_SETTINGS, panelPos, fabPos, hidden, hudEnabled }
 }
 
 // resize 时把面板收回视口；节流 120ms，避免拖动窗口时每帧重排
@@ -229,7 +229,7 @@ onMounted(async () => {
     </label>
     <label class="slider">
       <span>密度</span>
-      <input v-model.number="settings.fontSize" type="range" min="11" max="20" step="1" aria-label="密度" />
+      <input v-model.number="settings.fontSize" type="range" min="6" max="24" step="1" aria-label="密度" />
     </label>
     <label class="slider">
       <span :title="lensLabel">{{ lensLabel }}</span>

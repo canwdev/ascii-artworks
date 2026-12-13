@@ -16,7 +16,15 @@ const { x, y, style, isDragging } = useDraggable(fabEl, {
 
 function size() {
   const el = fabEl.value
-  return { w: el?.offsetWidth || 34, h: el?.offsetHeight || 34 }
+  // 齿轮被隐藏（hudEnabled 关掉）时 offsetWidth 是 0，退回设计尺寸，
+  // 并乘上当前 HUD 缩放（--hud），否则 4K 上算出来的停靠位置会偏
+  const base = Math.round(34 * hudScale())
+  return { w: el?.offsetWidth || base, h: el?.offsetHeight || base }
+}
+
+function hudScale(): number {
+  const v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hud'))
+  return Number.isFinite(v) && v > 0 ? v : 1
 }
 
 function clampY() {

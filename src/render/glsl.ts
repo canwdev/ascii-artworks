@@ -135,8 +135,7 @@ vec3 celestialGlowAt(vec3 col, vec2 nv) {
 // 天空层用它选字形，合成层用同一份密度把柔和的云体压进底色——
 // 格子层的 alpha 只能存字形序号，装不下「不透明度」，所以云的厚度只能走合成层。
 export const CLOUDS = /* glsl */ `
-uniform float uTime;
-uniform float uWindSpeed;
+uniform float uCloudDrift;  // 噪声域里已经漂了多远：CPU 侧积分，见 Engine.tick
 uniform vec3 uCloudColor;
 uniform vec3 uCloudSeed;   // xy: 噪声域随机偏移, z: 阈值抖动（每次打开换个云型）
 
@@ -144,11 +143,16 @@ float cloudNoise(vec2 p) {
   return vnoise(p) * 0.70 + vnoise(p * 2.2 + vec2(7.3, 1.7)) * 0.30;
 }
 
+// 云的可见高度上限；贴到地平线的那一段必须淡到 0，否则会在天地交界处切出一条直线。
+#define CLOUD_RIM 0.355
+
+// 漂移量只能来自 uCloudDrift（一个累计量），不能写成 uTime × 风速：
+// 那样风速一变，整片云就按已经过去的时间倍数瞬移出去（阵风一吹就是一屏）。
+// 天顶走满速、越靠地平线越慢：云按层错开走，纵深感就是这么来的。
 // x: 覆盖度 0..1，y: 云顶受光程度 -1..1
 vec2 cloudAt(vec2 nv) {
-  // 云有自己的底速：风力拉到 0 也留一丝极慢的漂移（约十分钟横穿一屏），
-  // 静止的画面上总有一点活着的东西。
-  float drift = uTime * (0.0016 + 0.012 * uWindSpeed);
+  float ph = smoothstep(0.0, CLOUD_RIM, nv.y);
+  float drift = uCloudDrift * mix(1.0, 0.45, ph);
   vec2 cp = vec2((nv.x - drift) * 6.0, nv.y * 6.5) + uCloudSeed.xy;
   float n = cloudNoise(cp);
   float clump = smoothstep(0.36, 0.64, vnoise(vec2(cp.x * 0.35, cp.y * 0.45) + vec2(11.2, 4.4)));
@@ -159,9 +163,6 @@ vec2 cloudAt(vec2 nv) {
 }
 
 // 把云压进底色。只跑在天空那一条带上，下面的麦田和天上的星都不用付这个钱。
-// 云的可见高度上限；贴到地平线的那一段必须淡到 0，否则会在天地交界处切出一条直线。
-#define CLOUD_RIM 0.355
-
 vec3 cloudOver(vec3 bg, vec2 nv) {
   if (nv.y > CLOUD_RIM) return bg;
   vec2 c = cloudAt(nv);

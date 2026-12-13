@@ -44,6 +44,17 @@ declare global {
 
 const FONT_STACK = '"JetBrains Mono", "Fira Code", "SF Mono", "Cascadia Code", Consolas, monospace'
 
+// 云的漂移速度（单位：屏宽 / 秒）。云是大而慢的东西：默认风力下约四分半横穿一屏，
+// 风力拉满也还有两分多钟。无风时也留一丝极慢的向右漂移，画面不至于彻底死掉。
+const CLOUD_CALM_DRIFT = 0.0012
+const CLOUD_WIND_DRIFT = 0.0035
+
+/** 云在给定风速下的漂移速率。开方把大风段压扁：风从 0.5 拉到 2.8 只快一倍多，不会快到失真 */
+function cloudDriftRate(w: number): number {
+  const dir = w < 0 ? -1 : 1
+  return dir * (CLOUD_CALM_DRIFT + CLOUD_WIND_DRIFT * Math.sqrt(Math.abs(w)))
+}
+
 function measureCell(fontSize: number): { cellW: number; cellH: number } {
   const probe = document.createElement('canvas').getContext('2d')
   if (!probe) throw new Error('2D canvas context unavailable')
@@ -86,6 +97,8 @@ function makeUniforms(atlas: Atlas) {
     uCloudColor: { value: new THREE.Vector3(1, 1, 1) },
     // 云 / 远山 / 麦田的种子：由 setSeed() 写，换一屏才变（resize 不会重洗）
     uCloudSeed: { value: new THREE.Vector3(17, 41, 0.5) },
+    // 云漂了多远（屏宽，带符号）。CPU 侧积分后写入，不跟着 uTime 现算
+    uCloudDrift: { value: 0 },
     uHillSeed: { value: new THREE.Vector4(7.2, 0.6, 15, -1.2) },
     uHillAmp: { value: 1.3 },
     uHillBase: { value: 1.54 },
@@ -179,11 +192,16 @@ export class AnemoiEngine {
   private _probeFrames: number
   private _lastRender: number
   private _timer: number
+  private _hudScale: number
   private _atlasKey!: string
   private _cleanup: () => void
-  // 低频随机事件：流星 / 鸟群
+  // 低频随机事件：流星 / 鸟群 / 阵风
   private _evRng: Rng
   private _eventTimer: number
+  private _gust: number
+  // 云的漂移：累计位移 + 低通过后的风速（草可以跟着阵风跑，云不行）
+  private _cloudDrift: number
+  private _cloudWind: number
   // 自动涟漪：不在事件表里，频率高得多
   private _rippleTimer: number
   // 草地稀疏度的种子扰动（秋季不该每屏都一样密）
@@ -228,6 +246,7 @@ export class AnemoiEngine {
     this._probeFrames = 0
     this._lastRender = 0
     this._timer = 0
+    this._hudScale = 1
     this._gpuLost = false
     this._wantRun = false
     this._dirty = true
@@ -259,6 +278,9 @@ export class AnemoiEngine {
     this._evRng = stream(0, 'events')
     this._eventTimer = 0
     this._rippleTimer = 0
+    this._gust = 0
+    this._cloudDrift = 0
+    this._cloudWind = 0
     this._sparsityJitter = 1
 
     this.initGpu()
@@ -283,14 +305,19 @@ export class AnemoiEngine {
       canvas: this.canvas,
       antialias: false,
       alpha: false,
-      powerPreference: 'high-performance',
+      // 四趟场景全部 depthTest/depthWrite = false，靠绘制顺序分层：
+      // 默认帧缓冲不需要深度 / 模版区，4K 下能省掉一张全屏分辨率、每像素 4 字节的附件
+      depth: false,
+      stencil: false,
+      // 不强制独显：壁纸是常驻低负载场景，核显足够，笔记本上少一次独显唤醒
+      powerPreference: 'default',
       preserveDrawingBuffer: false,
     })
     this.renderer.autoClear = false
 
     // 图集先按当前字号搭一份；resize() 会按实际格子尺寸再校准一次
     this._atlasKey = ''
-    this.atlas = buildAtlas({ tileW: 9, tileH: 16, fontPx: Math.round(this.fontSize * this.dpr) })
+    this.atlas = buildAtlas({ tileW: 9, tileH: 16, fontPx: Math.round(this.densityPx() * this.dpr) })
     const glyphIndex: GlyphIndex = {}
     for (const ch of this.atlas.chars) glyphIndex[ch] = this.atlas.glyphOf(ch)
     this.glyphIndex = glyphIndex
@@ -376,6 +403,11 @@ export class AnemoiEngine {
     this._eventTimer = range(this._evRng, 5, 14)
     // 自动涟漪比「惊喜」勤得多：无人交互时，田里也一直有水纹自己散开
     this._rippleTimer = range(this._evRng, 6, 16)
+    this._gust = 0
+    // 换屏时云本来就换了一批，漂移从零起算（?seed= 复现的漂移也是干净的一条）
+    this._cloudDrift = 0
+    this._cloudWind = this.windSpeed
+    this.U.uCloudDrift.value = 0
   }
 
   /** 换一屏（面板上的「重新洗牌」） */
@@ -395,12 +427,24 @@ export class AnemoiEngine {
     const target = this.maxDpr > 0 ? this.maxDpr : Math.min(native, 2)
     this.dpr = Math.max(0.5, Math.min(3, target))
     this._dirty = true
+
+    // HUD 缩放：面板尺寸全走 CSS 变量 --hud（见 styles/hud.css）。
+    // WE 里 devicePixelRatio 恒为 1，4K 屏的 176px 面板只占屏幕宽度的 4.6%，
+    // 太小看不清；按 1920×1080 为基准等比放大，最多 2 倍（浏览器 + 高 DPI 时本身就是 1）
+    const hud = Math.max(1, Math.min(2, Math.min(w / 1920, h / 1080)))
+    if (Math.abs(hud - this._hudScale) > 0.001) {
+      this._hudScale = hud
+      document.documentElement.style.setProperty('--hud', hud.toFixed(3))
+    }
     this.renderer.setPixelRatio(this.dpr)
     this.renderer.setSize(w, h, false)
     this.canvas.style.width = w + 'px'
     this.canvas.style.height = h + 'px'
+    // 降采样（精度 < 屏幕原生）时浏览器会双线性把画面拉大，笔画会发腮；
+    // ASCII 要的是硬边，这一档改用像素复制；超采样时反过来必须留给浏览器做平滑下采样
+    this.canvas.style.imageRendering = this.dpr < native - 0.01 ? 'pixelated' : 'auto'
 
-    const { cellW: cssCellW, cellH: cssCellH } = measureCell(this.fontSize)
+    const { cellW: cssCellW, cellH: cssCellH } = measureCell(this.densityPx())
     const buf0 = this.renderer.getDrawingBufferSize(new THREE.Vector2())
     // 格子取整数设备像素：ASCII 合成层按整数格 texelFetch，字形才够锐
     const cellPxW = Math.max(5, Math.round(cssCellW * this.dpr))
@@ -434,11 +478,11 @@ export class AnemoiEngine {
   /* ---------------- 调色板 ---------------- */
 
   ensureAtlas(tileW: number, tileH: number) {
-    const key = `${tileW}x${tileH}@${this.dpr}#${this.fontSize}`
+    const key = `${tileW}x${tileH}@${this.dpr}#${this.densityPx().toFixed(2)}`
     if (key === this._atlasKey) return
     this._atlasKey = key
     const old = this.atlas
-    this.atlas = buildAtlas({ tileW, tileH, fontPx: Math.round(this.fontSize * this.dpr) })
+    this.atlas = buildAtlas({ tileW, tileH, fontPx: Math.round(this.densityPx() * this.dpr) })
     if (old) old.texture.dispose()
     this.ascii.setAtlas(this.atlas)
     this.applyGlyphs()
@@ -621,12 +665,13 @@ export class AnemoiEngine {
   /* ---------------- 低频随机事件 ---------------- */
 
   /**
-   * 每 25~85 秒掷一次：夜里可能是流星，其余时候可能是鸟群飞过。
-   * 掷空的时候什么也不发生——不硬凑事件，画面才有安静的时候。
+   * 每 25~85 秒掷一次：夜里可能是流星，其余时候可能是鸟群飞过，
+   * 风不小的时候也可能只是一阵风（`_gust` 指数衰减，约 2.5 秒收回去）。
    * 事件只在 fps 的 step 上走，暂停时不会凭空发作。
    */
   private updateEvents(step: number) {
     if (step <= 0) return
+    this._gust *= Math.exp(-step / 2.4)
 
     // 自动涟漪：田里自己起一圈。比「惊喜事件」勤很多，画面在没人动的时候也一直有动静
     this._rippleTimer -= step
@@ -643,6 +688,7 @@ export class AnemoiEngine {
     const roll = this._evRng()
     if (night && roll < 0.4) this.entities.spawnMeteor()
     else if (roll < 0.78) this.entities.spawnFlock()
+    else if (Math.abs(this.windSpeed) > 0.12) this._gust = 1
   }
 
   /* ---------------- 交互 ---------------- */
@@ -661,6 +707,16 @@ export class AnemoiEngine {
     if (fontSize === this.fontSize) return
     this.fontSize = fontSize
     this.resize()
+  }
+
+  /**
+   * 实际拿去排版 / 光栅化的字号（CSS px）。
+   * 4K 屏（WE 里 devicePixelRatio 恒为 1）的 CSS 像素只有 1080p 的一半大，
+   * 同样的 14px 会排成 427 列、字符看着小一截；乘上 HUD 缩放系数后
+   * 格子数与物理观感都和 1080p 那屏一致（14 → 28，约 226 列）。
+   */
+  private densityPx(): number {
+    return this.fontSize * this._hudScale
   }
 
   /** 镜头畸变：0 = 不变；>0 凹（地平线弯成 ∪），<0 凸（弯成 ∩）；只弯竖直方向，不动竖边 */
@@ -899,17 +955,26 @@ export class AnemoiEngine {
     if (this.paused && !this._dirty) return
 
     this.pointer.vx *= 0.88
+    // 阵风：风力的短时加成，草、风机、萤火会被一起推一把
+    const wind = this.windSpeed * (1 + this._gust * 0.55)
     this.updateEvents(step)
+
+    // 云另算：先低通（云的惯性大，风变了要几秒才跟上），再积分位移。
+    // 阵风只给云加 15%，而且加在速度上——不会像以前那样把整片云拽走一屏。
+    const cloudTarget = this.windSpeed * (1 + this._gust * 0.15)
+    this._cloudWind += (cloudTarget - this._cloudWind) * (1 - Math.exp(-step / 4))
+    this._cloudDrift += step * cloudDriftRate(this._cloudWind)
+    this.U.uCloudDrift.value = this._cloudDrift
     const p = this.palette
     this.entities.update(step, {
       time: this.time,
-      windSpeed: this.windSpeed,
+      windSpeed: wind,
       palette: p,
       season: this.season,
     })
 
     this.U.uTime.value = this.time
-    this.U.uWindSpeed.value = this.windSpeed
+    this.U.uWindSpeed.value = wind
     this.U.uWaveAmp.value = this.waveAmp
 
     const ptr = this.U.uPointer.value
@@ -921,7 +986,7 @@ export class AnemoiEngine {
 
     const ripples = this.entities.ripples
     const count = Math.min(ripples.length, MAX_RIPPLES)
-    const windPull = Math.min(1, Math.abs(this.windSpeed) * 0.5)
+    const windPull = Math.min(1, Math.abs(wind) * 0.5)
     for (let i = 0; i < count; i++) {
       const rp = ripples[i]
       // 点亮曲线：出生即亮、中段最亮、末段收回。
