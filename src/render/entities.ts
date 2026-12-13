@@ -260,6 +260,10 @@ export function createEntities(): Entities {
   const ripples: Ripple[] = []
   let turbineAngle = 0
   let persona: RipplePersona = { band: 0.09, ecc: 0.72, angK: 3.2, angleGain: 0.22 }
+  // 田地顶边（归一化纵向位置）：由 init(grid) 按当前地平线写入。
+  // 拂过溅起的草粒、田里自发的涟漪都只该发生在田里，界线必须跟着地平线走，
+  // 而不是钉在默认构图的 0.34 / 0.44 上。
+  let fieldTop = GOLDEN_MINOR
 
   /** 换一屏：种子决定星、云以外的全部实体，叶片初相也重来一次 */
   function setSeed(seed: number): RipplePersona {
@@ -279,6 +283,8 @@ export function createEntities(): Entities {
   }
 
   function init(grid: Grid) {
+    // 地平线那一行就是草行的起点（见 field 顶点着色器的 edgeRow），取格心做界线
+    fieldTop = grid.rows > 1 ? clamp((grid.horizonRow + 0.5) / grid.rows, 0, 0.92) : GOLDEN_MINOR
     // 星点：位置全在 [0,1)，同种子下先前的星不动，屏幕变大只是末尾多几颗
     const starRng = stream(seedValue, 'stars')
     stars.length = 0
@@ -374,17 +380,22 @@ export function createEntities(): Entities {
 
   /** 田里自己起的一圈：位置随机、比点击柔和，只铺 1~2 道波 */
   function spawnAutoRipple() {
-    addRipple(range(Math.random, 0.08, 0.92), range(Math.random, 0.44, 0.94), range(Math.random, 0.45, 0.8), int(Math.random, 1, 2))
+    // 自发的涟漪同理：只从田里起，下限跟着田地上沿
+    const yLo = Math.min(fieldTop + 0.06, 0.9)
+    addRipple(range(Math.random, 0.08, 0.92), range(Math.random, yLo, 0.94), range(Math.random, 0.45, 0.8), int(Math.random, 1, 2))
   }
 
   function spawnDisturbed(nx: number, ny: number, count: number, windSpeed: number) {
-    if (ny < 0.34) return
+    // 拂过只在地里溅起碎屑：界线跟着地平线走，天空里不会凭空掉字
+    if (ny < fieldTop) return
     for (let i = 0; i < count; i++) {
       const angle = Math.random() * TAU
       const spd = 0.03 + Math.random() * 0.09
+      const y = ny + (Math.random() - 0.5) * 0.03
+      if (y < fieldTop) continue
       disturbed.push({
         x: nx + (Math.random() - 0.5) * 0.03,
-        y: ny + (Math.random() - 0.5) * 0.03,
+        y,
         vx: Math.cos(angle) * spd + windSpeed * 0.04,
         vy: -0.04 - Math.random() * 0.07,
         life: 1,
@@ -1213,7 +1224,8 @@ export function createEntities(): Entities {
     for (const dm of disturbed) {
       const col = Math.floor(dm.x * cols)
       const row = Math.floor(dm.y * rows)
-      if (row < 0 || row >= rows) continue
+      // 拖滑杆把地平线抬过草粒时，天上残留的那几颗直接不画
+      if (row < 0 || row >= rows || dm.y < fieldTop) continue
       push(out, col, row, atlasIndex[dm.ch], mixColor(bgAt(row), palette.moteColor, clamp(dm.life, 0, 1) * 0.95), 1)
     }
   }
