@@ -43,7 +43,8 @@ void main() {
     if (cloud.x > 0.05 && cloud.x < 0.46 && ny < uCloudRim - 0.06) {
       float q = cloud.x / 0.46;
       gid = uCloudG[q < 0.4 ? 0 : (q < 0.75 ? 2 : 3)];
-      rgb = mix(rgb, uCloudColor * 1.03, 0.18);
+      // 云缘的字形只把这一格再提亮一档：往云色混在天体柔光里会把格子压暗，成了天上的暗点
+      rgb += max(uCloudColor * 1.03 - rgb, 0.0) * 0.18;
     }
   }
 

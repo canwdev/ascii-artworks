@@ -224,7 +224,8 @@ export const LIGHTS: Record<LightKey, Light> = {
     celestialColor: [255, 244, 238],
     celestialGlow: [255, 201, 216],
     cloudColor: [255, 236, 247],
-    starAlpha: 0.0,
+    // 晚霞起天上就开始挂几颗亮星了：0.12 ≈ 一成多的星（其余按亮度排序逐颗放行）
+    starAlpha: 0.12,
     lightBoost: 0.36,
     shadowGlow: 8,
     glowColor: [255, 196, 212],
@@ -239,7 +240,7 @@ export const LIGHTS: Record<LightKey, Light> = {
     celestialColor: [255, 243, 207],
     celestialGlow: [255, 158, 88],
     cloudColor: [255, 222, 188],
-    starAlpha: 0.06,
+    starAlpha: 0.42,
     lightBoost: 0.3,
     shadowGlow: 10,
     glowColor: [255, 166, 96],

@@ -1477,6 +1477,14 @@ export class AnemoiEngine {
       w: this.cssW,
       h: this.cssH,
       strokeBase: this.atlas.strokeBase,
+      // 云 / 天体柔光：星点在 CPU 侧要估出「脚下这片天有多亮」（见 clouds.ts）
+      cloud: {
+        rim: this.U.uCloudRim.value as number,
+        drift: this.U.uCloudDrift.value as number,
+        seed: [this.U.uCloudSeed.value.x, this.U.uCloudSeed.value.y, this.U.uCloudSeed.value.z],
+        aspect: this.U.uAspect.value as number,
+      },
+      celestialAmt: this.glowAmt,
       smoke: this.smoke,
       chimney: this.chimney,
       turbine: this.turbineHit,

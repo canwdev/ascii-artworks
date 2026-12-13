@@ -3,6 +3,7 @@
 import type * as THREE from 'three'
 import type { Palette, RGB, Season, SeasonKey } from '../state/palette'
 import type { CelestialMode } from '../state/config'
+import type { CloudField } from './clouds'
 
 /** 格子布局：cell RT 的尺寸，row 0 在天空顶部 */
 export interface Grid {
@@ -52,6 +53,10 @@ export interface RenderCtx {
   w: number
   h: number
   strokeBase: number
+  /** 云场参数（uCloudRim / uCloudDrift / uCloudSeed / uAspect 的 CPU 副本）：星点要在 CPU 侧估云 */
+  cloud: CloudField
+  /** 天体柔光的当前强度（= uCelestial.z）：星点据此避开月亮周围那圈亮斑 */
+  celestialAmt: number
   /** 烟柱：由 collectHouse 写入，由合成层按像素画（相位 / 时间另取） */
   smoke: SmokePlume
   /** 烟囱的可点区域（归一化，左上角 + 宽高）：点它切换冒不冒烟 */

@@ -15,6 +15,8 @@ import { TAU, chance, int, range, stream } from './random'
 import type { Rng } from './random'
 import { MAX_RIPPLES } from './glsl'
 import { BINS } from './atlas'
+import { skyAt } from './clouds'
+import type { CloudField } from './clouds'
 
 // 笔画档宽与图集里的 BINS 必须同一份数据：写死 8 的话，
 // 图集多出来的档位永远取不到，叶片会随机落到别的角度上
@@ -38,6 +40,30 @@ const WEATHER_CHARS: Record<WeatherType, readonly string[]> = {
 
 /** 把颜色整体提亮：最终的实例色会除以 255，所以 >255 就是「过曝」，在字形边缘能再吃出一点重量 */
 const scale = (c: RGB, k: number): RGB => [c[0] * k, c[1] * k, c[2] * k]
+
+/** 人眼亮度（0..1）：判断「这片天够不够黑」用，比三通道平均靠谱 */
+const luminance = (c: RGB): number => (c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114) / 255
+
+/**
+ * 星点取色：先按 k 往星光色混，再兜一个亮度底。
+ * 只混色的话，微亮的天里 k 只有百分之几，混出来就是天色本身——
+ * 字形压上去反而比周围的天更暗，看着是一屏脏点。星星必须比它所在的那片天更亮。
+ */
+function starTint(out: RGB, bg: RGB, base: RGB, k: number): RGB {
+  const a = clamp(k, 0, 1)
+  const bgLum = luminance(bg)
+  // 就地混色：星点最多，这一层别每颗都新建一个数组
+  out[0] = bg[0] + (base[0] - bg[0]) * a
+  out[1] = bg[1] + (base[1] - bg[1]) * a
+  out[2] = bg[2] + (base[2] - bg[2]) * a
+  const lift = (bgLum + 0.03 + 0.45 * a - luminance(out)) * 255
+  if (lift > 0) {
+    out[0] += lift
+    out[1] += lift
+    out[2] += lift
+  }
+  return out
+}
 
 /** 太阳 / 月亮在天空弧线上的位置（归一化），绘制与打光共用同一份 */
 export interface CelestialArc {
@@ -1106,15 +1132,64 @@ export function createEntities(): Entities {
     const { grid, palette, stops, stopY, atlasIndex, time } = ctx
     const { cols, rows, horizonRow } = grid
 
-    const bgAt = (row: number) => gradientAt(stops, stopY, (row + 0.5) / rows)
+    // 天空里的东西（星、鸟、雪、浮尘）都不能只拿竖直渐变当底色：
+    // 云会把那一格压亮，月亮周围还有一圈柔光。以前这些小字形按渐变混色，
+    // 落进云里 / 柔光里就比背景更暗，看着是一屏脏点。
+    // 现在按「这一格天大概有多亮」取色（clouds.ts 是 glsl cloudAt / celestialGlowAt 的镜像）。
+    const field: CloudField = ctx.cloud
+    const arc = celestialArc(ctx.celestial, palette.isDay, ctx.hour, horizonRow / rows)
+    const inkColor = scale(palette.cloudColor, 1.05)
+    const celestial = { x: arc.x, y: arc.y, amt: ctx.celestialAmt, tint: palette.celestialGlow }
+    // 取色的临时缓冲：这一层每帧要问一百来次，别每次都新建数组
+    const skyCol: RGB = [0, 0, 0]
+    const tint: RGB = [0, 0, 0]
+    const skyInfo = { cover: 0, extra: 0 }
+    /**
+     * 这一格天的近似色（写进 skyCol），顺带带出两个量：
+     * cover —— 云有多厚（云是实心的，厚的地方星该被挡住）；
+     * extra —— 云 / 天体柔光比「纯天色」多照亮的量（月亮那圈亮斑里星该退场）。
+     */
+    const sky = (nx: number, ny: number) => {
+      const base = gradientAt(stops, stopY, ny)
+      skyInfo.cover = skyAt(skyCol, field, base, inkColor, celestial, nx, ny)
+      skyInfo.extra = luminance(skyCol) - luminance(base)
+      return skyInfo
+    }
+
+    /** 天里的小字形取色：从当地天色往目标色混（只会更亮，不会把这一格压暗） */
+    const inkAt = (out: RGB, nx: number, ny: number, base: RGB, k: number): RGB => {
+      sky(nx, ny)
+      const a = clamp(k, 0, 1)
+      out[0] = skyCol[0] + (base[0] - skyCol[0]) * a
+      out[1] = skyCol[1] + (base[1] - skyCol[1]) * a
+      out[2] = skyCol[2] + (base[2] - skyCol[2]) * a
+      return out
+    }
 
     if (palette.starAlpha > 0.02) {
+      // 这一刻天上挂着几成星：晚霞刚起时只有亮的那几颗，入夜满屏。
+      // （starAlpha 按时段连续变化，见 palette 的 LIGHTS / LIGHT_HOURS。）
+      const lit = palette.starAlpha
+      // 「显眼程度」比「有几成星」走得更慢：晚霞时只是天上几个极淡的点，
+      // 天色越暗星越亮，入夜才真正压得住场。
+      const gain = 0.1 + 0.9 * smoothstep01(lit)
+
       for (const s of stars) {
         const col = Math.floor(s.x * cols)
         const row = Math.floor(s.y * rows)
         if (row >= horizonRow - 2 || row < 0) continue
+        // 亮度排序：phase 本来就是 0..TAU 的均匀随机，直接当“这颗星有多亮”的序位用。
+        // 现实里也是亮星先出来：晚霞时只放行排在前面的那一小撮。
+        const rank = s.phase / TAU
+        if (rank > lit) continue
+        const info = sky((col + 0.5) / cols, (row + 0.5) / rows)
         const twinkle = 0.45 + 0.55 * Math.sin(time * s.speed + s.phase)
-        push(out, col, row, atlasIndex[s.ch], mixColor(bgAt(row), palette.celestialColor, palette.starAlpha * twinkle), 0)
+        const veil = 1 - 0.9 * smoothstep01(clamp((info.cover - 0.3) / 0.45, 0, 1))
+        const wash = 1 - smoothstep01(clamp((info.extra - 0.08) / 0.3, 0, 1))
+        const k = (1 - 0.45 * rank) * gain * twinkle * veil * wash
+        // 太淡的就不画了：一颗看不见的星只是让格子层白多一层实例
+        if (k < 0.03) continue
+        push(out, col, row, atlasIndex[s.ch], starTint(tint, skyCol, palette.celestialColor, k), 0)
       }
 
       if (palette.starAlpha > 0.45) {
@@ -1129,19 +1204,22 @@ export function createEntities(): Entities {
               const ly = a[1] + (b[1] - a[1]) * (s / steps)
               const col = Math.floor(lx * cols)
               const row = Math.floor(ly * rows)
-              push(out, col, row, atlasIndex['·'], mixColor(bgAt(row), palette.celestialGlow, palette.starAlpha * 0.32), 1)
+              const info = sky(lx, ly)
+              if (info.cover > 0.6 || info.extra > 0.34) continue
+              push(out, col, row, atlasIndex['·'], starTint(tint, skyCol, palette.celestialGlow, palette.starAlpha * 0.32), 1)
             }
           }
           for (let s = 0; s < con.pts.length; s++) {
             const st = con.pts[s]
             const pulse = 0.65 + 0.35 * Math.sin(time * 2 + s + k)
-            const row = Math.floor(st[1] * rows)
+            const info = sky(st[0], st[1])
+            if (info.cover > 0.6 || info.extra > 0.34) continue
             push(
               out,
               Math.floor(st[0] * cols),
-              row,
+              Math.floor(st[1] * rows),
               atlasIndex['*'],
-              mixColor(bgAt(row), palette.celestialColor, palette.starAlpha * pulse),
+              starTint(tint, skyCol, palette.celestialColor, palette.starAlpha * pulse),
               1,
             )
           }
@@ -1168,15 +1246,15 @@ export function createEntities(): Entities {
           if (row < 0 || row >= horizonRow - 1 || col < 0 || col >= cols) continue
           if (i === 0) {
             const headA = 0.55 + 0.45 * life
-            push(out, col, row, ctx.strokeBase + 3 * BINS + bin, mixColor(bgAt(row), headTint, life * 0.85), 1)
-            push(out, col, row, atlasIndex['@'], scale(mixColor(bgAt(row), headTint, headA), 1.3), 1)
+            push(out, col, row, ctx.strokeBase + 3 * BINS + bin, inkAt(tint, x, y, headTint, life * 0.85), 1)
+            push(out, col, row, atlasIndex['@'], scale(inkAt(tint, x, y, headTint, headA), 1.3), 1)
             continue
           }
           // 尾巴前段留两颗亮子，再往后退成斜线，最后几颗基本只剩一点余光
           const a = life * (1 - (i / trail) * 0.7)
           if (a <= 0.04) continue
           const ch = i < 3 ? '*' : dx > 0 ? '/' : '\\'
-          push(out, col, row, atlasIndex[ch], mixColor(bgAt(row), trailTint, a), i < 3 ? 1 : 0)
+          push(out, col, row, atlasIndex[ch], inkAt(tint, x, y, trailTint, a), i < 3 ? 1 : 0)
         }
       }
     }
@@ -1185,7 +1263,7 @@ export function createEntities(): Entities {
       if (b.x < 0 || b.x > 1) continue
       const flap = Math.sin(time * 7.5 + b.phase) > 0 ? 'v' : 'w'
       const row = Math.floor(b.y * rows)
-      push(out, Math.floor(b.x * cols), row, atlasIndex[flap], mixColor(bgAt(row), palette.cloudColor, 0.75), 0)
+      push(out, Math.floor(b.x * cols), row, atlasIndex[flap], inkAt(tint, b.x, b.y, palette.cloudColor, 0.75), 0)
     }
 
     const type = ctx.season.weatherType
@@ -1200,7 +1278,7 @@ export function createEntities(): Entities {
         const col = Math.floor(wp.x * cols)
         const row = Math.floor(wp.y * rows)
         if (row < 0 || row >= rows) continue
-        push(out, col, row, atlasIndex[ch], mixColor(bgAt(row), palette.weatherColor, alpha), 0)
+        push(out, col, row, atlasIndex[ch], inkAt(tint, wp.x, wp.y, palette.weatherColor, alpha), 0)
       }
     }
 
@@ -1209,7 +1287,7 @@ export function createEntities(): Entities {
       const col = Math.floor(m.x * cols)
       const row = Math.floor(m.y * rows)
       if (row < 0 || row >= rows) continue
-      push(out, col, row, atlasIndex[m.ch], mixColor(bgAt(row), palette.moteColor, pulse * 0.9), 1)
+      push(out, col, row, atlasIndex[m.ch], inkAt(tint, m.x, m.y, palette.moteColor, pulse * 0.9), 1)
     }
 
     for (const dm of disturbed) {
@@ -1217,7 +1295,7 @@ export function createEntities(): Entities {
       const row = Math.floor(dm.y * rows)
       // 拖滑杆把地平线抬过草粒时，天上残留的那几颗直接不画
       if (row < 0 || row >= rows || dm.y < fieldTop) continue
-      push(out, col, row, atlasIndex[dm.ch], mixColor(bgAt(row), palette.moteColor, clamp(dm.life, 0, 1) * 0.95), 1)
+      push(out, col, row, atlasIndex[dm.ch], inkAt(tint, dm.x, dm.y, palette.moteColor, clamp(dm.life, 0, 1) * 0.95), 1)
     }
   }
 
