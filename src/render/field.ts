@@ -3,7 +3,7 @@
 // 每格只跑一个片元，整层与屏分辨率无关。
 
 import * as THREE from 'three'
-import { HASH, WIND, SKYGRAD } from './glsl'
+import { ASPECT, HASH, WIND, SKYGRAD } from './glsl'
 import type { Grid, UniformMap } from './types'
 
 const FIELD_VS = /* glsl */ `
@@ -17,6 +17,7 @@ uniform vec3 uFieldSeed;
 
 varying float vBend, vCrest, vDepth, vHsh, vEdge, vRow, vNy, vRipple, vNx;
 
+${ASPECT}
 ${HASH}
 ${WIND}
 
@@ -82,6 +83,7 @@ uniform float uRippleShade;
 
 varying float vBend, vCrest, vDepth, vHsh, vEdge, vRow, vNy, vRipple, vNx;
 
+${ASPECT}
 ${SKYGRAD}
 
 void main() {

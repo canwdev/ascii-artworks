@@ -2,7 +2,7 @@
 // 同时把该格该画哪个字形写进 alpha 通道。
 
 import * as THREE from 'three'
-import { QUAD_VS, HASH, SKYGRAD, CLOUDS } from './glsl'
+import { QUAD_VS, ASPECT, HASH, SKYGRAD, CLOUDS } from './glsl'
 import type { UniformMap } from './types'
 
 const SKY_FS = /* glsl */ `
@@ -18,6 +18,7 @@ uniform float uHillAmp;
 uniform float uHillBase;
 varying vec2 vUv;
 
+${ASPECT}
 ${HASH}
 ${SKYGRAD}
 ${CLOUDS}

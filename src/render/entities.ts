@@ -499,6 +499,8 @@ export function createEntities(): Entities {
     const isSun = arc.isSun
     const cx = arc.x * grid.cols
     const cy = arc.y * grid.rows
+    // 圆盘半径按屏幕窄边给：竖屏手机上按屏高算会显得比周围那团柔光小一圈。
+    // （柔光本身也是按窄边给的，见 glsl 的 narrowUV）
     const radiusPx = Math.max(16, Math.min(w, h) * 0.042)
     const rx = Math.max(1.2, radiusPx / cellW)
     const ry = Math.max(1, radiusPx / cellH)

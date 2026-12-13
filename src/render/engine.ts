@@ -70,6 +70,8 @@ function makeUniforms(atlas: Atlas) {
   return {
     uTime: { value: 0 },
     uGrid: { value: new THREE.Vector2(1, 1) },
+    // 屏幕物理宽高比：云 / 天体柔光 / 涟漪都靠它把自己换算成圆（竖屏不再压扁）
+    uAspect: { value: 16 / 9 },
     uCols: { value: 1 },
     uRows: { value: 1 },
     uHorizon: { value: 1 },
@@ -470,6 +472,8 @@ export class AnemoiEngine {
     this.U.uHorizon.value = horizonRow
     this.U.uGlowY.value = (horizonRow + 0.5) / rows
     this.U.uGrid.value.set(cols, rows)
+    // 物理宽高比用 CSS 尺寸算（与 DPR / 整数格宽无关）
+    this.U.uAspect.value = w / Math.max(1, h)
 
     this.cellRT.setSize(cols, rows)
     this.field.rebuild(this.grid)

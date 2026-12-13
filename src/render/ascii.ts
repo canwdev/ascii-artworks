@@ -3,7 +3,7 @@
 // 原版这里是每帧 9.4k 次 fillText + 8k 次 shadowBlur 状态切换。
 
 import * as THREE from 'three'
-import { QUAD_VS, HASH, SKYGRAD, CLOUDS } from './glsl'
+import { QUAD_VS, ASPECT, HASH, SKYGRAD, CLOUDS } from './glsl'
 import type { Atlas } from './atlas'
 import type { Grid, UniformMap } from './types'
 
@@ -16,6 +16,7 @@ uniform vec3 uVignette;
 
 varying vec2 vUv;
 
+${ASPECT}
 ${SKYGRAD}
 ${HASH}
 ${CLOUDS}

@@ -9,6 +9,41 @@ void main() {
   gl_Position = vec4(position.xy, 0.0, 1.0);
 }`
 
+// 归一化坐标 (0..1 铺满整屏) 里画出来的圆，在竖屏上会被拉成一根竖条：
+// nx / ny 各自铺满一边，屏幕越窄高，同一个「半径」在横向上占的像素就越少。
+// 所以「本该是个圆」的东西（天体柔光、云团、涟漪环、指针推挤）都得先换算一遍：
+//   aspectUV —— 与桌面 16:9 等价的坐标：形状和桌面一模一样，涟漪用这个；
+//   narrowUV —— 以屏幕窄边为尺度：天体柔光用这个，竖屏上它才不会横着吃掉大半屏；
+//   cloudScaleX —— 云的噪声域缩放：取上面两者的几何平均（见下面的注释）。
+export const ASPECT = /* glsl */ `
+uniform float uAspect;   // uRes.x / uRes.y（物理宽高比）
+#define ASPECT_REF 1.777778
+
+// 横向缩放：1 = 桌面 16:9；竖屏手机（440×956）约 0.26
+float aspectScaleX() {
+  return clamp(uAspect / ASPECT_REF, 0.18, 2.2);
+}
+vec2 aspectUV(vec2 nv) {
+  return vec2(nv.x * aspectScaleX(), nv.y);
+}
+
+// 窄边尺度坐标：宽高同尺度，1 = 屏幕窄边。桌面 16:9 退化成 (dx*1.78, dy)，
+// 竖屏退化成 (dx, dy/0.46)——半径按「屏宽的几分之一」走，光斑不会被屏高抽长。
+float narrowSpan() {
+  return max(min(uAspect, 1.0), 0.2);
+}
+vec2 narrowUV(vec2 nv) {
+  float s = narrowSpan();
+  return vec2(nv.x * uAspect / s, nv.y / s);
+}
+
+// 云要另折一下：按 aspectUV 完全等比例缩，竖屏上横向只剩一个半云型，
+// 整片天要么全白要么全空；完全不缩又会被压成细长竖条。取几何平均：
+// 竖屏上云团大致是圆的，尺寸也不至于胀满屏幕。
+float cloudScaleX() {
+  return sqrt(aspectScaleX());
+}`
+
 export const HASH = /* glsl */ `
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -50,11 +85,12 @@ uniform int uRippleCount;
 // 环不是完美的同心圆：纵向按 ecc 压、沿角度再被揉一道，否则一眼就是圆规画的。
 float rippleRing(vec2 nv) {
   float ringSum = 0.0;
+  vec2 a = aspectUV(nv);
   for (int i = 0; i < ${MAX_RIPPLES}; i++) {
     if (i >= uRippleCount) break;
     vec4 rp = uRipples[i];
     vec4 sh = uRippleShape[i];
-    vec2 d = nv - rp.xy;
+    vec2 d = a - aspectUV(rp.xy);
     d.y *= sh.y;
     float dist = length(d);
     float ang = atan(d.y, d.x);
@@ -81,7 +117,7 @@ float windWave(vec2 nv, float t, float ring) {
   float wave = (n * 1.15 + w1 * 0.55 + w2 * 0.35) * amp * calm;
 
   if (uPointer.w > 0.5) {
-    vec2 d = nv - uPointer.xy;
+    vec2 d = aspectUV(nv) - aspectUV(uPointer.xy);
     d.y *= 0.72;
     float dist = length(d);
     if (dist < 0.18 && dist > 0.0001) {
@@ -125,8 +161,9 @@ vec3 skyGrad(float ny) {
 // 天体周围的一圈柔光：亮的是天体那一侧的田和天（强度为 0 时完全跳过）
 vec3 celestialGlowAt(vec3 col, vec2 nv) {
   if (uCelestial.z <= 0.001) return col;
-  vec2 d = nv - uCelestial.xy;
-  d.x *= 1.35;                                  // 按屏幕比例压一下横向，光斑才不成椭圆
+  vec2 d = narrowUV(nv) - narrowUV(uCelestial.xy);
+  // 横向再压一道：桌面 16:9 上正好等价于原来的 1.35，光斑略扁才有贴地感
+  d.x *= 0.76;
   float glow = exp(-dot(d, d) / 0.024) * uCelestial.z;
   return col + uCelestialTint * glow * 0.42;
 }`
@@ -159,9 +196,12 @@ float cloudNoise(vec2 p) {
 // x: 覆盖度 0..1，y: 云顶受光程度 -1..1
 vec2 cloudAt(vec2 nv) {
   float ph = smoothstep(0.0, CLOUD_RIM, nv.y);
-  vec2 uv = vec2(nv.x * 6.0, nv.y * 6.5) + uCloudSeed.xy;
-  vec2 cpNear = uv - vec2(uCloudDrift * 6.0, 0.0);      // 天顶这一侧：满速
-  vec2 cpFar = uv - vec2(uCloudDrift * 2.7, 0.0);       // 贴地平线：0.45 × 速度
+  // 噪声域横坐标跟着屏幕宽高比走：否则竖屏上云被抻成一条条细竖带。
+  // 漂移量在同一个噪声域里，所以它必须乘上同一个缩放（uCloudDrift 的单位是「屏宽」）。
+  float asx = cloudScaleX();
+  vec2 uv = vec2(nv.x * 6.0 * asx, nv.y * 6.5) + uCloudSeed.xy;
+  vec2 cpNear = uv - vec2(uCloudDrift * 6.0 * asx, 0.0);      // 天顶这一侧：满速
+  vec2 cpFar = uv - vec2(uCloudDrift * 2.7 * asx, 0.0);       // 贴地平线：0.45 × 速度
   float nNear = cloudNoise(cpNear);
   // 远层只留一层噪声：它本来就被空气透视和地平线淡出洗得很淡，多出来的高频看不见
   float n = mix(nNear, vnoise(cpFar), ph);
