@@ -363,16 +363,51 @@ input[type='range']::-moz-range-thumb {
   background: rgba(10, 8, 6, 0.28);
   box-shadow: 0 calc(6px * var(--hud)) calc(18px * var(--hud)) rgba(0, 0, 0, 0.35), 0 0 0 calc(1px * var(--hud)) rgba(0, 0, 0, 0.18);
   color: var(--ink);
-  opacity: 0.35;
+  opacity: 1;
   cursor: grab;
   touch-action: none;
-  transition: opacity 0.25s ease, background 0.2s ease, border-color 0.2s ease;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+/* 拖拽松手后吸附到最近的边：位置变化滑过去，不瞬移 */
+.fab.snapping {
+  transition: left 0.28s cubic-bezier(0.22, 1, 0.36, 1), top 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    background 0.2s ease, border-color 0.2s ease;
+}
+
+/* 出现后立刻开始，5s 内从完全不透明连续渐隐到 0.1。
+   两个动画名内容一致，只用于在重新出现时强制重播。 */
+.fab.fading-a {
+  animation: fab-fade-a 5s ease forwards;
+}
+
+.fab.fading-b {
+  animation: fab-fade-b 5s ease forwards;
+}
+
+@keyframes fab-fade-a {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.1;
+  }
+}
+
+@keyframes fab-fade-b {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.1;
+  }
 }
 
 .fab:hover {
   opacity: 1;
   background: rgba(20, 15, 11, 0.82);
   border-color: rgba(255, 255, 255, 0.24);
+  animation: none;
 }
 
 .fab:active {
