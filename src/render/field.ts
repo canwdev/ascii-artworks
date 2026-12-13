@@ -72,8 +72,6 @@ uniform float uHorizon, uStrokeBase, uHeadCount, uStalkCount;
 // 笔画档数 / 档宽：与图集的 BINS 同源（uBinStep = PI / uBins），
 // 写死在着色器里就会和图集脱钩
 uniform float uBins, uBinStep;
-// 涟漪把字换档用（与顶点着色器里的 uTime 是同一个 uniform）
-uniform float uTime;
 uniform float uHeads[6];
 uniform float uStalks[4];
 uniform vec3 uWheatShadow, uWheatBase, uWheatCrest, uWheatLight;
@@ -113,20 +111,9 @@ void main() {
     idx = uStrokeBase + wgt * uBins + bin;
   }
 
-  // 涟漪推过时，字符得跟着「动」：环里的每一格每隔一小会儿换一档字形，
-  // 角度跟着 bend 转、粗细也跳档，于是看上去是水纹把这片麦子按下去又弹起来，
-  // 而不是只把亮度刷一遍。时间项加上格子哈希，相邻格不同步，整片才像被推着翻。
-  float rippleStep = smoothstep(0.4, 0.78, vRipple);
-  if (rippleStep > 0.02) {
-    float beat = floor(uTime * 6.0 + h * 11.0 + depth * 4.0);
-    float ringAng = 1.5707963 - bend * 0.95 + mod(beat, 4.0) * uBinStep;
-    float ringBin = mod(floor(ringAng / uBinStep + 0.5), uBins);
-    float ringWgt = mod(beat, 4.0);
-    // 三分之二的时间用笔画族（连续的粗细 / 角度），三分之一换成当季字符（当季穗头池）：
-    // 两者交替，字符的“形状”本身也在变，不只是笔画抖动。
-    float headPick = uHeads[int(mod(beat, uHeadCount))];
-    idx = mod(beat, 3.0) < 1.0 ? headPick : (uStrokeBase + ringWgt * uBins + ringBin);
-  }
+  // 涟漪不再给格子换字形：环推过来只动 bend（草被按下去又弹起来）与亮度。
+  // 早先每格按 6Hz 在笔画族 / 当季字符之间跳档，一轮环扫过去整片字都在闪，
+  // 喧宾得主——那版已经把环的效果交给风波浪与提亮来表达了。
 
   // 穗头是受光的尖，茎是身后的体：两者之间的明暗差就是田的质感
   vec3 ink;

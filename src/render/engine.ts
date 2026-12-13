@@ -1216,14 +1216,18 @@ export class AnemoiEngine {
       this.onHouseClick?.()
       return
     }
-    // 一次点击就是一串波：环数、速度、亮度、水纹形态都在这里随机（1.1 是基准强度）
-    this.entities.addRipple(nx, ny, 1.1)
-    // 溅起的草粒也随机：4~10 颗，不再是固定 8 颗
-    this.entities.spawnDisturbed(nx, ny, int(Math.random, 4, 10), this.windSpeed)
-    // 点天空才掉一颗流星（点在田里只留涟漪）；白天星体层几乎不存在，划过去也看不见，
-    // 所以只在夜里响应。鸟群只由低频随机事件投放，不再由点击触发。
+    // 涟漪只属于田里：点在天空（地平线以上）不溅波，那片天空的回应是流星（见下）。
     const skyBottom = this.grid.horizonRow / this.grid.rows
-    if (ny < skyBottom && this.palette.starAlpha > 0.45) this.entities.spawnMeteor()
+    if (ny >= skyBottom) {
+      // 一次点击就是一串波：环数、速度、亮度、水纹形态都在这里随机（1.1 是基准强度）
+      this.entities.addRipple(nx, ny, 1.1)
+      // 溅起的草粒也随机：4~10 颗，不再是固定 8 颗
+      this.entities.spawnDisturbed(nx, ny, int(Math.random, 4, 10), this.windSpeed)
+    } else if (this.palette.starAlpha > 0.45) {
+      // 点天空才掉一颗流星；白天星体层几乎不存在，划过去也看不见，所以只在夜里响应。
+      // 鸟群只由低频随机事件投放，不再由点击触发。
+      this.entities.spawnMeteor()
+    }
   }
 
   bindEvents() {
