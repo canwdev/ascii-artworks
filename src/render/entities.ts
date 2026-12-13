@@ -8,6 +8,7 @@
 import { mixColor, gradientAt, clamp, smoothstep01, lerp } from '../state/palette'
 import type { RGB, WeatherType } from '../state/palette'
 import type { CelestialMode } from '../state/config'
+import type { SunTimes } from '../state/solar'
 import { MAX_GLOW_SOURCES } from './types'
 import type { EntityUpdateCtx, Grid, RenderCtx } from './types'
 import { GOLDEN_MINOR, GOLDEN_TINY } from './framing'
@@ -73,6 +74,8 @@ export interface CelestialArc {
   t: number // 弧线参数 0..1
   height: number // 0..1，离地平线的高度
   visible: boolean // 关掉天体时只是不画那一片字形，打光降为三成（见 engine 的 CELESTIAL_OFF_DIM）
+  /** 天体还在自己的弧线上（没落到地平线以下）：见 celestialArc 里的 above */
+  above: boolean
 }
 
 // 天体在天空里的纵向范围（占天空高度的比例，从上往下量）：
@@ -85,17 +88,23 @@ export function celestialArc(
   celestial: CelestialMode,
   isDay: boolean,
   hour: number,
+  sun: SunTimes,
   horizon: number = GOLDEN_MINOR,
 ): CelestialArc {
   // 关掉天体只是不画它，位形还得算（打光仍在，只是淡掉）：那就按当前天色推断该是谁在天上
   const visible = !!celestial && celestial !== 'off'
   const isSun = visible ? celestial === 'sun' || (celestial === 'auto' && isDay) : isDay
-  // 白天 6:00 起、夜里 18:00 起各自走一条从左到右的弧线
-  const rawT = isSun ? (hour - 6) / 12 : ((((hour - 18) % 24) + 24) % 24) / 12
+  // 太阳走 [日出, 日落]、月亮走 [日落, 次日日出]，两段都按当天的真实长度铺开
+  const dayLen = sun.sunset - sun.sunrise
+  const rawT = isSun ? (hour - sun.sunrise) / dayLen : ((((hour - sun.sunset) % 24) + 24) % 24) / (24 - dayLen)
   const t = clamp(rawT, 0, 1)
   const height = Math.sin(Math.PI * t)
   const y = horizon * (ARC_TOP + (1 - height) * (ARC_BOTTOM - ARC_TOP))
-  return { isSun, x: 0.1 + 0.8 * t, y, t, height, visible }
+  // 弧线走完之后（太阳已经落到地平线以下，但天色还没暗透）：那圈柔光留在天边当余晖，
+  // 天体本身不再画——否则画面上会挂一颗永远不落的太阳。
+  // 手动指定 sun / moon 时不拦：用户就是要看它。
+  const above = celestial === 'auto' ? rawT >= 0 && rawT <= 1 : true
+  return { isSun, x: 0.1 + 0.8 * t, y, t, height, visible, above }
 }
 
 interface Star {
@@ -536,8 +545,9 @@ export function createEntities(): Entities {
   // 太阳 / 月亮：画在风机之前（叶片压在它上面），按当前时刻落在天空弧线上
   function collectCelestial(ctx: RenderCtx, out: number[]) {
     const { celestial, hour, grid, cellW, cellH, w, h, palette, stops, atlasIndex } = ctx
-    const arc = celestialArc(celestial, palette.isDay, hour, grid.horizonRow / grid.rows)
-    if (!arc.visible) return
+    const arc = celestialArc(celestial, palette.isDay, hour, ctx.sun, grid.horizonRow / grid.rows)
+    // 落到地平线以下就只留余晖（柔光还在，见 engine 的 exposure / glow）
+    if (!arc.visible || !arc.above) return
 
     const isSun = arc.isSun
     const cx = arc.x * grid.cols
@@ -606,7 +616,7 @@ export function createEntities(): Entities {
     // 打光：房子跟麦田、风机共用同一个光位。太阳低（黄昏 / 清晨）时木头被染暖，
     // 离天体在屏幕上越近的一格越亮——光位是屏幕上真实的那个点，
     // 不是「画布中线切左右」：天体偏左就左边亮，偏右就右边亮，居中就是正面光。
-    const arc = celestialArc(ctx.celestial, palette.isDay, ctx.hour, horizonRow / rows)
+    const arc = celestialArc(ctx.celestial, palette.isDay, ctx.hour, ctx.sun, horizonRow / rows)
     const dayT = palette.dayT
     const sunUp = arc.visible ? clamp(arc.height, 0, 1) : 0
     // 天体在屏幕上的真实位置（设备无关：CSS 像素）
@@ -619,7 +629,7 @@ export function createEntities(): Entities {
     const sunK = 0.32 * dayT * (1 - smoothstep01(clamp((sunUp - 0.35) / 0.55, 0, 1)))
 
     // 木色不另开调色板字段：以暖木色为底，夜里往天空色里压（月光下的木头偏蓝），
-    // 白天从穗色借一点暖——五个光位共用一套推导，不用各写一份。
+    // 白天从穗色借一点暖——各个光位共用一套推导，不用各写一份。
     const woodHi = mixColor(mixColor([208, 164, 112], palette.wheatCrest, 0.18), sunWarm, sunK)
     const woodMid = mixColor(mixColor([156, 110, 66], palette.skyMid, 0.12 + 0.42 * night), sunWarm, sunK * 0.7)
     const woodDark = mixColor(mixColor([100, 70, 44], palette.skyMid, 0.1 + 0.44 * night), sunWarm, sunK * 0.4)
@@ -1137,7 +1147,7 @@ export function createEntities(): Entities {
     // 落进云里 / 柔光里就比背景更暗，看着是一屏脏点。
     // 现在按「这一格天大概有多亮」取色（clouds.ts 是 glsl cloudAt / celestialGlowAt 的镜像）。
     const field: CloudField = ctx.cloud
-    const arc = celestialArc(ctx.celestial, palette.isDay, ctx.hour, horizonRow / rows)
+    const arc = celestialArc(ctx.celestial, palette.isDay, ctx.hour, ctx.sun, horizonRow / rows)
     const inkColor = scale(palette.cloudColor, 1.05)
     const celestial = { x: arc.x, y: arc.y, amt: ctx.celestialAmt, tint: palette.celestialGlow }
     // 取色的临时缓冲：这一层每帧要问一百来次，别每次都新建数组
@@ -1168,7 +1178,7 @@ export function createEntities(): Entities {
 
     if (palette.starAlpha > 0.02) {
       // 这一刻天上挂着几成星：晚霞刚起时只有亮的那几颗，入夜满屏。
-      // （starAlpha 按时段连续变化，见 palette 的 LIGHTS / LIGHT_HOURS。）
+      // （starAlpha 按时段连续变化，见 palette 的 LIGHTS / LIGHT_NOMINAL。）
       const lit = palette.starAlpha
       // 「显眼程度」比「有几成星」走得更慢：晚霞时只是天上几个极淡的点，
       // 天色越暗星越亮，入夜才真正压得住场。

@@ -12,12 +12,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const SEASONS = ['spring', 'summer', 'autumn', 'winter']
-const LIGHTS = ['noon', 'midday', 'pinkdusk', 'sunset', 'night']
+const LIGHTS = ['sunrise', 'noon', 'midday', 'pinkdusk', 'sunset', 'night']
 const LABELS = {
   spring: '春',
   summer: '夏',
   autumn: '秋',
   winter: '冬',
+  sunrise: '日出',
   noon: '清晨',
   midday: '午后',
   pinkdusk: '晚霞',
@@ -242,6 +243,9 @@ async function main() {
             const e = window.__anemoi
             e.setSeason(${JSON.stringify(season)})
             e.setLightMode(${JSON.stringify(light)})
+            // 光位的落点由当天的日出日落算出来，直接落位，别等时刻缓动爬过去
+            e.updateLighting(0)
+            e.hour = e._targetHour
             return true
           })()`,
         )

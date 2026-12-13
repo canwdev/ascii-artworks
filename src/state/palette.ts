@@ -1,13 +1,16 @@
-// 四季 × 五光位 调色板。
+// 四季 × 六光位 调色板。
 // 颜色取自参考图的采样（天空上/中/地平线、麦田远/中/近），
 // 目标是那种「高调、通透、地平线发光」的动画电影氛围：
 //   · 天空整体更亮、更低饱和，靠地平线光带拉开层次；
 //   · 麦田按纵深压暗（远处受光、近处进阴影），不再是一整片平涂。
 
+import { sunClock } from './solar'
+import type { SunTimes } from './solar'
+
 export type RGB = [number, number, number]
 
 export type SeasonKey = 'spring' | 'summer' | 'autumn' | 'winter'
-export type LightKey = 'noon' | 'midday' | 'pinkdusk' | 'sunset' | 'night'
+export type LightKey = 'sunrise' | 'noon' | 'midday' | 'pinkdusk' | 'sunset' | 'night'
 export type WeatherType = 'rain' | 'snow' | 'leaves' | 'firefly'
 
 export interface Season {
@@ -186,6 +189,23 @@ export const SEASONS: Record<SeasonKey, Season> = {
 }
 
 export const LIGHTS: Record<LightKey, Light> = {
+  sunrise: {
+    label: '日出',
+    // 天顶还留着一点夜蓝，越靠地平线越暖：太阳刚露头的那几分钟
+    skyTop: [48, 86, 166],
+    skyMid: [150, 150, 200],
+    skyHorizon: [255, 214, 176],
+    celestialColor: [255, 246, 226],
+    celestialGlow: [255, 196, 140],
+    cloudColor: [255, 230, 212],
+    // 跟晚霞对称：刚日出时天上还剩一成多的星，往后一小时代就淡完了
+    starAlpha: 0.16,
+    lightBoost: 0.2,
+    shadowGlow: 7,
+    glowColor: [255, 214, 176],
+    glowStrength: 0.09,
+    fieldLift: 0.18,
+  },
   noon: {
     label: '清晨',
     skyTop: [40, 110, 190],
@@ -240,7 +260,9 @@ export const LIGHTS: Record<LightKey, Light> = {
     celestialColor: [255, 243, 207],
     celestialGlow: [255, 158, 88],
     cloudColor: [255, 222, 188],
-    starAlpha: 0.42,
+    // 落日落在「太阳刚碰到地平线」那一刻，天上只该挂着最亮的那么几颗：
+    // 剩下的星留给 落日 → 星夜 这段慢慢亮起来
+    starAlpha: 0.24,
     lightBoost: 0.3,
     shadowGlow: 10,
     glowColor: [255, 166, 96],
@@ -265,15 +287,32 @@ export const LIGHTS: Record<LightKey, Light> = {
 }
 
 export const SEASON_KEYS: SeasonKey[] = ['spring', 'summer', 'autumn', 'winter']
-export const LIGHT_KEYS: LightKey[] = ['noon', 'midday', 'pinkdusk', 'sunset', 'night']
+/** 按一天的先后排：插值就靠这个顺序（见 lightFrames） */
+export const LIGHT_KEYS: LightKey[] = ['sunrise', 'noon', 'midday', 'pinkdusk', 'sunset', 'night']
 
-/** 每个光位的代表时刻（24 小时制）：连续光影就按这些关键帧插值 */
-export const LIGHT_HOURS: Record<LightKey, number> = {
-  noon: 7,
-  midday: 12.5,
-  pinkdusk: 17.2,
-  sunset: 19.6,
-  night: 22.8,
+/**
+ * 每个光位落在一天的哪个位置。用「名义时刻」表示：6 = 日出、12 = 正午、18 = 日落，
+ * 夜里按同一比例往下铺（极端纬度下按夜长缩放，不会跑过次日的日出）。
+ * 真实钟点要配合当天的日出日落算（见 lightFrames），因此冬至的落日是 16:49、夏至是 19:11。
+ */
+export const LIGHT_NOMINAL: Record<LightKey, number> = {
+  sunrise: 6, // 日出那一刻
+  noon: 7, // 日出后约一小时
+  midday: 12.5, // 正午稍过
+  pinkdusk: 17.2, // 日落前约一小时
+  sunset: 18, // 日落那一刻
+  night: 22.8, // 入夜（夜里 4.8/12 的位置）
+}
+
+export interface LightFrame {
+  key: LightKey
+  /** 今天这个光位落在真实钟点的哪一刻（0..24） */
+  hour: number
+}
+
+/** 当天的光位关键帧：把名义时刻换算成今天真实的钟点，按时间排好序 */
+export function lightFrames(times: SunTimes): LightFrame[] {
+  return LIGHT_KEYS.map((key) => ({ key, hour: sunClock(LIGHT_NOMINAL[key], times) }))
 }
 
 export const lerp = (a: number, b: number, t: number): number => a + (b - a) * t
@@ -311,30 +350,34 @@ function mixLight(a: Light, b: Light, t: number): Light {
   }
 }
 
-// 关键帧排成一圈，星夜之后接次晨的清晨
-const LIGHT_CYCLE = LIGHT_KEYS.map((key) => ({ key, hour: LIGHT_HOURS[key] }))
+// 关键帧按当天的真实钟点排成一圈（见 lightFrames），所以这里不再有静态的时刻表
 
-/**
- * 任意时刻的光位：在相邻两个关键帧之间插值。
- * 光影因此不再只有五挡，自动模式可以直接按真实时间连续变化。
- */
-export function lightAt(hour: number): Light {
+/** 时刻落在哪一段关键帧之间，以及在段内的位置（0..1）；最后一段跨午夜，终点算到次日 */
+export function frameSegment(hour: number, frames: LightFrame[]): { a: LightFrame; b: LightFrame; t: number } {
   const h = ((hour % 24) + 24) % 24
-  const n = LIGHT_CYCLE.length
-  let i = n - 1 // 默认落在「星夜 → 次日清晨」这段跨午夜的关键帧
+  const n = frames.length
+  let i = n - 1 // 默认落在「星夜 → 次日日出」这段跨午夜的
   for (let k = 0; k < n - 1; k++) {
-    if (h >= LIGHT_CYCLE[k].hour && h < LIGHT_CYCLE[k + 1].hour) {
+    if (h >= frames[k].hour && h < frames[k + 1].hour) {
       i = k
       break
     }
   }
-  const a = LIGHT_CYCLE[i]
-  const b = LIGHT_CYCLE[(i + 1) % n]
-  // 最后一段跨过 24:00，把终点时刻挪到次日
+  const a = frames[i]
+  const b = frames[(i + 1) % n]
   const bHour = i + 1 < n ? b.hour : b.hour + 24
   const hh = h < a.hour ? h + 24 : h
   const span = bHour - a.hour
-  return mixLight(LIGHTS[a.key], LIGHTS[b.key], span > 0 ? (hh - a.hour) / span : 0)
+  return { a, b, t: span > 0 ? (hh - a.hour) / span : 0 }
+}
+
+/**
+ * 任意时刻的光位：在当天的关键帧之间插值。
+ * frames 是今天真实钟点上的光位（见 lightFrames），所以冬至的晚霞真的在 16:20 亮起来。
+ */
+export function lightAt(hour: number, frames: LightFrame[]): Light {
+  const { a, b, t } = frameSegment(hour, frames)
+  return mixLight(LIGHTS[a.key], LIGHTS[b.key], t)
 }
 
 export function cloneSeasonLight(seasonKey: SeasonKey, light: Light): Palette {

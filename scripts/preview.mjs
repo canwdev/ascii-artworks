@@ -278,6 +278,9 @@ async function main() {
         const e = window.__anemoi
         e.setSeason(${JSON.stringify(season)})
         e.setLightMode(${JSON.stringify(light)})
+        // 光位落在当天的真实日出 / 日落上：直接落位，别把缓动拍进封面
+        e.updateLighting(0)
+        e.hour = e._targetHour
         e.setDensity(${density})
         return true
       })()`,

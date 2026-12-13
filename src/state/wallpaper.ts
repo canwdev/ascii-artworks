@@ -6,7 +6,7 @@
 
 import { settings } from './config'
 import type { LightSetting, SeasonSetting } from './config'
-import { LIGHT_KEYS, SEASON_KEYS } from './palette'
+import { SEASON_KEYS } from './palette'
 
 interface WeProperty {
   value?: unknown
@@ -57,13 +57,19 @@ function parseSeason(value: unknown): SeasonSetting | null {
   return SEASON_KEYS[Math.min(SEASON_KEYS.length, i) - 1] ?? 'auto'
 }
 
+/**
+ * WE combo 的取值 → 挡位。顺序跟 project.json 的 options 一致。
+ * 日出是后加的，所以它的 value 排到 7，而不是插进 1：老工程里存着的 1..6 仍然是原来的意思，
+ * 订阅者不用重新选一遍（面板里显示的位置由 project.json 的数组顺序决定，不影响取值）。
+ */
+const WE_LIGHT_ORDER: LightSetting[] = ['auto', 'noon', 'midday', 'pinkdusk', 'sunset', 'night', 'manual', 'sunrise']
+
 function parseLight(value: unknown): LightSetting | null {
   const n = toNumber(value)
   if (n === null) return null
   const i = Math.round(n)
   if (i <= 0) return 'auto'
-  if (i >= LIGHT_KEYS.length + 1) return 'manual'
-  return LIGHT_KEYS[i - 1] ?? 'auto'
+  return WE_LIGHT_ORDER[i] ?? 'auto'
 }
 
 /** 一整个属性包 → settings（只覆盖本次真正推送过来的项） */
@@ -79,9 +85,10 @@ function apply(properties: WeProperties) {
   const hour = toNumber(properties.hour?.value)
   if (hour !== null) next.hour = clamp(hour, 0, 23.98)
 
+  // 经纬度只在网页面板里调：WE 属性表不放位置项（见 AGENTS.md 硬约束）
+
   // 启用控制面板：只决定面板与贴边齿轮存不存在，不会主动把面板弹出来
   if (properties.hudEnabled) next.hudEnabled = toBool(properties.hudEnabled.value)
-
 
   settings.value = next
 }

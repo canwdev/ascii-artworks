@@ -3,6 +3,7 @@
 import type * as THREE from 'three'
 import type { Palette, RGB, Season, SeasonKey } from '../state/palette'
 import type { CelestialMode } from '../state/config'
+import type { SunTimes } from '../state/solar'
 import type { CloudField } from './clouds'
 
 /** 格子布局：cell RT 的尺寸，row 0 在天空顶部 */
@@ -46,6 +47,8 @@ export interface RenderCtx {
   windSpeed: number
   celestial: CelestialMode
   hour: number
+  /** 当天的日出 / 日落（真实钟点）：天体弧线按它算，于是夏天弧线长、冬天弧线短 */
+  sun: SunTimes
   turbineX: number
   houseX: number
   cellW: number

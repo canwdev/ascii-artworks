@@ -21,19 +21,22 @@ import type { Entities } from './entities'
 import {
   SEASONS,
   SEASON_KEYS,
-  LIGHT_HOURS,
+  LIGHT_NOMINAL,
   cloneSeasonLight,
   interpolatePalette,
   gradientStops,
   stopPositions,
   lightAt,
+  lightFrames,
   mixColor,
   lerp,
   clamp,
   smoothstep01,
 } from '../state/palette'
-import type { Palette, RGB, Season, SeasonKey } from '../state/palette'
+import type { LightFrame, LightKey, Palette, RGB, Season, SeasonKey } from '../state/palette'
 import { clockHour } from '../state/auto'
+import { DEFAULT_PLACE, sunTimes } from '../state/solar'
+import type { Place, SunTimes } from '../state/solar'
 import { GOLDEN_MINOR, HOUSE_X, TURBINE_X } from './framing'
 import { TAU, chance, int, randomSeed, range, resolveSeed, stream } from './random'
 import type { Rng } from './random'
@@ -316,6 +319,13 @@ export class AnemoiEngine {
   private _sparsityJitter: number
   // 光影：时刻自己缓动，调色板由时刻算出来；换季另有一套淡入
   private _targetHour: number
+  // 日出 / 日落与当天的光位关键帧：一天只算一次（见 syncDay）；_clock 复用同一个 Date，免得每帧 new
+  private _clock: Date
+  private _dayStamp: number
+  private _sun: SunTimes
+  private _frames: LightFrame[]
+  /** 位置（纬度 / 经度）：影响日出日落与正午落点 */
+  private _place: Place
   private _paletteHour: number
   private _prevSeason: SeasonKey
   private _seasonT: number
@@ -349,7 +359,13 @@ export class AnemoiEngine {
     this.houseLights = true
     this.horizon = GOLDEN_MINOR
     this.celestial = 'auto'
-    this.hour = clockHour()
+    this._clock = new Date()
+    this._dayStamp = -1
+    this._sun = { sunrise: 6, sunset: 18 }
+    this._place = { ...DEFAULT_PLACE }
+    this._frames = lightFrames(this._sun)
+    this.syncDay()
+    this.hour = clockHour(this._clock)
     this.time = 0
     this.dpr = 1
     this.frame = 0
@@ -374,7 +390,7 @@ export class AnemoiEngine {
     this._dirty = true
     this.grid = { cols: 1, rows: 1, horizonRow: 1 }
 
-    this.palette = cloneSeasonLight(this.seasonKey, lightAt(this.hour))
+    this.palette = cloneSeasonLight(this.seasonKey, lightAt(this.hour, this._frames))
     this.stops = gradientStops(this.palette)
     this.stopY = stopPositions(GOLDEN_MINOR)
     this._targetHour = this.hour
@@ -669,6 +685,33 @@ export class AnemoiEngine {
     this.applyGlyphs()
   }
 
+  /**
+   * 当天的日出 / 日落与光位关键帧（冬至落日 16:49、夏至 19:11）：跨日才重算，
+   * 每次只多一次 Date.now() + 一次日期比较。
+   */
+  private syncDay(): void {
+    const now = this._clock
+    now.setTime(Date.now())
+    const stamp = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
+    if (stamp === this._dayStamp) return
+    this._dayStamp = stamp
+    this._sun = sunTimes(now, this._place)
+    this._frames = lightFrames(this._sun)
+  }
+
+  /** 位置：纬度改昼长、经度改正午落点（两者都会让关键帧整体挪动） */
+  setPlace(lat: number, lon: number) {
+    if (lat === this._place.lat && lon === this._place.lon) return
+    this._place = { lat, lon }
+    this._dayStamp = -1 // 让 syncDay() 下一帧重算日出日落
+    this._kick()
+  }
+
+  /** 固定挡位落在今天的哪一刻（_frames 里没有时退回名义时刻，正常不会发生） */
+  private frameHour(key: LightKey): number {
+    return this._frames.find((f) => f.key === key)?.hour ?? LIGHT_NOMINAL[key]
+  }
+
   /** 光影模式：auto 跟真实时间、manual 跟滑块、其余是固定挡位 */
   setLightMode(mode: LightSetting) {
     this.lightMode = mode
@@ -809,15 +852,17 @@ export class AnemoiEngine {
   // 光影是连续的：每帧按当前时刻算一次目标调色板，再缓动过去。
   updateLighting(dt: number) {
     const d = Math.max(dt, 0)
+    // 每天重算一次日出 / 日落：所有关键帧都是按它们铺出来的
+    this.syncDay()
 
-    // 目标时刻：自动跟真实时间走，手动跟滑块，固定挡位用该挡位代表时刻
-    if (!this.paused || this.lightMode === 'manual') {
-      this._targetHour =
-        this.lightMode === 'auto'
-          ? clockHour()
-          : this.lightMode === 'manual'
-            ? this.manualHour
-            : LIGHT_HOURS[this.lightMode]
+    // 目标时刻：都在真实钟点上——自动跟真实时间，手动跟滑块，固定挡位取今天的那个关键帧。
+    // 自动在暂停时不再推进（画面定格），手动 / 固定挡位随时都算：暂停时改挡位也得能看得到变化。
+    if (this.lightMode === 'auto') {
+      if (!this.paused) this._targetHour = clockHour(this._clock)
+    } else if (this.lightMode === 'manual') {
+      this._targetHour = this.manualHour
+    } else {
+      this._targetHour = this.frameHour(this.lightMode)
     }
 
     // 时刻自己缓动：切挡位时天色与天体一起滑过去，而不是一帧跳到位。
@@ -838,7 +883,7 @@ export class AnemoiEngine {
     const step = this.lightMode === 'manual' ? 0 : PALETTE_STEP
     if (Math.abs(this.hour - this._paletteHour) > step || this._seasonT < 1) {
       this._paletteHour = this.hour
-      const lit = lightAt(this.hour)
+      const lit = lightAt(this.hour, this._frames)
       if (this._seasonT < 1) {
         this._seasonT = Math.min(1, this._seasonT + d / 1.2)
         this.palette = interpolatePalette(
@@ -852,7 +897,7 @@ export class AnemoiEngine {
       dirty = true
     }
 
-    const arc = celestialArc(this.celestial, this.palette.isDay, this.hour, this.horizonFrac())
+    const arc = celestialArc(this.celestial, this.palette.isDay, this.hour, this._sun, this.horizonFrac())
     const day = this.palette.isDay
     const peak = day ? 1.12 : 1.07
     const base = day ? 0.85 : 0.94
@@ -1472,6 +1517,7 @@ export class AnemoiEngine {
       turbineX: this.turbineX,
       houseX: this.houseX,
       hour: this.hour,
+      sun: this._sun,
       cellW: this.cellW,
       cellH: this.cellH,
       w: this.cssW,

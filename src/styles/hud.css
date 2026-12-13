@@ -202,6 +202,57 @@ body,
   gap: calc(6px * var(--hud));
 }
 
+/* 经纬度输入框：照 select 的样子来，数字右对齐、等宽，改完就生效 */
+.pick select,
+input.coord {
+  font-variant-numeric: tabular-nums;
+}
+
+input.coord {
+  width: 100%;
+  box-sizing: border-box;
+  appearance: none;
+  -moz-appearance: textfield;
+  padding: calc(4px * var(--hud)) calc(7px * var(--hud));
+  border-radius: calc(7px * var(--hud));
+  border: calc(1px * var(--hud)) solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--ink);
+  font: inherit;
+  font-size: calc(11.5px * var(--hud));
+  line-height: 1.2;
+  text-align: right;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+input.coord:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+input.coord:focus-visible {
+  outline: calc(1px * var(--hud)) solid var(--accent);
+  outline-offset: calc(1px * var(--hud));
+}
+
+input.coord::-webkit-outer-spin-button,
+input.coord::-webkit-inner-spin-button {
+  appearance: none;
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+/* 日出 / 日落读数：纬度、经度一动它就跟着变，省得为了看一眼时刻去拉开下拉框 */
+.sun {
+  margin-top: calc(-1px * var(--hud));
+  text-align: center;
+  font-size: calc(10px * var(--hud));
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-dim);
+  opacity: 0.8;
+  user-select: none;
+}
+
 /* 时刻标签：等宽数字，拖滑块时不会左右抖 */
 .slider > span.clock {
   font-variant-numeric: tabular-nums;

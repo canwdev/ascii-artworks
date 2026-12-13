@@ -1,6 +1,6 @@
 {
   "contentrating": "Everyone",
-  "description": "四季 × 光影，风从字符之间穿过。光影按真实时间连续渐变，自动换季。灵感来自 Key 社视觉小说 anemoi。",
+  "description": "四季 × 光影，风从字符之间穿过。日出、日落按当天真实的日出日落时间控制，光影连续渐变，自动换季。灵感来自 Key 社视觉小说 anemoi。",
   "file": "index.html",
   "general": {
     "properties": {
@@ -27,6 +27,10 @@
           {
             "label": "自动",
             "value": "0"
+          },
+          {
+            "label": "日出",
+            "value": "7"
           },
           {
             "label": "清晨",

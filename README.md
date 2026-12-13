@@ -6,7 +6,8 @@
 
 ## 特性
 
-- 四季（春 / 夏 / 秋 / 冬）× 五光位（清晨 / 午后 / 晚霞 / 落日 / 星夜）
+- 四季（春 / 夏 / 秋 / 冬）× 六光位（日出 / 清晨 / 午后 / 晚霞 / 落日 / 星夜）：日出、日落、晚霞都按当天的真实时刻落点
+  （含均时差与大气折射，面板里填经纬度即可对准本地；默认广东）
 - 季节与光影都支持「自动」：光影按真实时间连续渐变（不是几挡硬切），换月自动换季
 - 光影另有「手动」：拖动时刻滑块在 24 小时里任意游走；自动 / 固定挡位下滑块只作刻度显示
 - GPU 渲染：实例化麦田 + 顶点着色器风场，字符按草叶倾角从字形图集取用，主线程每帧 1–2 ms
@@ -21,7 +22,8 @@
 - 面板内置恢复默认设置
 - 竖版极简面板，可拖动；收起后贴右边变成半透明图标，设置与位置自动保存
 - 页面不可见或窗口失焦时自动暂停
-- 可直接发布为 Wallpaper Engine 网页壁纸：`dist/` 自带 `project.json` / `preview.jpg`，WE「属性」面板可调全部参数
+- 可直接发布为 Wallpaper Engine 网页壁纸：`dist/` 自带 `project.json` / `preview.jpg`；WE「属性」面板只放季节 / 光影 / 时刻 / 面板开关，
+  经纬度这类位置项只在网页面板里调（光影选「自动」时出现）
 - TypeScript 严格模式（Vue SFC 用 `lang="ts"`，渲染层为 `.ts` 模块）
 - 产物是单个 HTML（Vue 与 three 全部内联），`file://` 双击即开，离线可用
 
@@ -33,7 +35,7 @@ bun run dev          # http://localhost:5173
 bun run typecheck    # vue-tsc 类型检查
 bun run build        # 类型检查 + dist/index.html（单文件）+ favicon / preview / project.json
 bun run preview:shot # 用本机 Chrome 重新生成 public/preview.gif（动图封面，需要 ffmpeg）
-bun run shots        # 四季 × 五光位联系表
+bun run shots        # 四季 × 光位联系表
 ```
 
 `public/` 里的东西会原样进 `dist/`，其中 `project.json` 是 Wallpaper Engine 的项目描述 + 用户属性声明，

@@ -1,7 +1,8 @@
 // 「自动」模式：按当前日期与时刻挑季节 / 光影。
-// 由 App 里的 useNow(30s) 驱动，时刻是连续的，光影颜色由 lightAt(hour) 一路渐变过去。
+// 由 App 里的 useNow(15s) 驱动：季节每月一换，光影按当天的真实时间连续渐变（见 lightAt(hour, frames)）。
 
-import type { LightKey, SeasonKey } from './palette'
+import { frameSegment } from './palette'
+import type { LightFrame, LightKey, SeasonKey } from './palette'
 
 export function autoSeasonKey(date: Date = new Date()): SeasonKey {
   const m = date.getMonth() + 1
@@ -11,17 +12,15 @@ export function autoSeasonKey(date: Date = new Date()): SeasonKey {
   return 'winter'
 }
 
-// 只用来给面板上的「自动 · xx」挑一个最接近的挡位名字
-export function autoLightKey(date: Date = new Date()): LightKey {
-  const h = date.getHours()
-  if (h >= 5 && h < 9) return 'noon' // 清晨
-  if (h >= 9 && h < 16) return 'midday' // 午后
-  if (h >= 16 && h < 19) return 'pinkdusk' // 晚霞
-  if (h >= 19 && h < 21) return 'sunset' // 落日
-  return 'night' // 星夜
+// 只用来给面板上的「自动 · xx」挑一个名字：跟调色板取标签的规则一模一样
+// （落在哪一段、段内过半就换下一挡）。frames 是当天的真实关键帧：
+// 冬至日出 07:11、落日 16:49，所以 17:00 会显示晚霞 / 落日而不是清晨。
+export function autoLightKey(hour: number, frames: LightFrame[]): LightKey {
+  const { a, b, t } = frameSegment(hour, frames)
+  return t < 0.5 ? a.key : b.key
 }
 
-// 真实时间的「小时 + 分钟」，用于太阳 / 月亮在天空弧线上的位置
+// 真实时间的「小时 + 分钟」（例如 16.83 = 16:50）
 export function clockHour(date: Date = new Date()): number {
   return date.getHours() + date.getMinutes() / 60
 }

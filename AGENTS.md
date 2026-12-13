@@ -35,6 +35,7 @@ WebGL 上下文恒定带 `desynchronized: true`（直绘合成），也没有开
 - `src/render/types.ts`：渲染层共享类型（格子布局、uniform 表、收集函数上下文）
 - `src/render/framing.ts`：构图取景线（黄金分割：地平线、风机位置）
 - `src/state/`：调色板（含 `RGB` / `Season` / `Palette` 等类型）、自动季节/光影、`useStorage` 设置
+- `src/state/solar.ts`：日出 / 日落（日期 + 经纬度 + 时区本地算，含均时差与 −0.833° 折射修正）与「名义时刻 → 真实钟点」的换算；光位关键帧靠它把日出、日落钉在当天的真实时间上（默认位置在 `DEFAULT_PLACE`，只在网页面板「自动」光影下可改）
 - `src/state/wallpaper.ts`：Wallpaper Engine 用户属性 → `settings` 的桥（不另存 localStorage）
 - `public/project.json`：WE 项目描述 + 用户属性声明，原样进 `dist/`
 - `src/components/`：控制面板与贴边图标
@@ -55,7 +56,10 @@ WebGL 上下文恒定带 `desynchronized: true`（直绘合成），也没有开
 6. **类型保持干净**：`strict` 全开，`bun run build` 先跑 `vue-tsc`；不要用 `any` / `@ts-ignore` 压错误。
 7. **不要提交 `dist/`、`node_modules/`、截图**（已在 `.gitignore`）。
 8. 文案用简体中文，UI 保持极简；新增控件优先复用面板与图标的现有样式。
-9. **`preview.gif` 必须 < 1 MB**：Steam 创意工坊的封面硬限制，超了会被静默丢弃（WE 只弹一句误导性的“Steam 遇到了请求限制”）。`bun run preview:shot` 自带体积预算（`--max-kb`，默认 960）会自动降级重编码，别绕过它手工塞大图。
+9. **WE 属性表不再加设置项**：`public/project.json` 只留季节 / 光影 / 时刻 / 启用控制面板这几项，
+   新的设置（经纬度、以后别的位置类参数）只进网页面板，`wallpaper.ts` 也不去接 WE 的同名属性。
+   改动 WE 属性时也别插到已有 `value` 中间——老工程存的是取值，插进去会让订阅者的选择整体错位。
+10. **`preview.gif` 必须 < 1 MB**：Steam 创意工坊的封面硬限制，超了会被静默丢弃（WE 只弹一句误导性的“Steam 遇到了请求限制”）。`bun run preview:shot` 自带体积预算（`--max-kb`，默认 960）会自动降级重编码，别绕过它手工塞大图。
 
 ## 提交与发布
 

@@ -5,14 +5,15 @@ import { useDraggable, useEventListener, useFullscreen, useThrottleFn } from '@v
 import { settings, DEFAULT_SETTINGS, DPR_OPTIONS, FPS_OPTIONS } from '../state/config'
 import type { Settings } from '../state/config'
 import { autoDpr as autoDprFor } from '../render/budget'
-import { SEASONS, LIGHTS, LIGHT_HOURS, SEASON_KEYS, LIGHT_KEYS } from '../state/palette'
-import type { LightKey, SeasonKey } from '../state/palette'
+import { SEASONS, LIGHTS, SEASON_KEYS, LIGHT_KEYS } from '../state/palette'
+import type { LightFrame, LightKey, SeasonKey } from '../state/palette'
 import { formatClock } from '../state/auto'
 
 const props = defineProps<{
   seasonKey: SeasonKey // 已解析（自动模式下是当月季节）
-  autoLightKey: LightKey // 自动模式下离当前时刻最近的挡位，只用于选项文字
+  autoLightKey: LightKey // 自动模式下当前这个时刻算哪一挡（规则同调色板取标签），只用于选项文字
   autoHour: number // 自动模式的当前时刻（0..24）
+  lightFrames: LightFrame[] // 当天的光位关键帧：选项上的时刻就是今天的真实钟点
   today: string // 当天日期 YYYY-MM-DD，显示在顶部握柄处
 }>()
 
@@ -20,16 +21,46 @@ const emit = defineEmits<{ hide: []; reshuffle: [] }>()
 
 const REPO_URL = 'https://github.com/canwdev/ascii-artworks'
 
+// 光位在今天的真实钟点（日出 04:49 / 落日 19:11 之类）
+function frameHour(key: LightKey): number {
+  return props.lightFrames.find((f) => f.key === key)?.hour ?? 0
+}
+
 // 光影只有「手动」时滑块可用：自动 / 固定挡位下只当刻度条看
 const manual = computed(() => settings.value.light === 'manual')
-// 滑块位置与左侧时刻：手动跟滑块，自动跟真实时间，固定挡位跟该挡位代表时刻
+// 经纬度与日出日落读数只服务于「自动」：手动 / 固定挡位是拿某个时刻定格，跟位置无关
+const autoLight = computed(() => settings.value.light === 'auto')
+// 滑块位置与左侧时刻：手动跟滑块，自动跟真实时间，固定挡位跟今天那个关键帧
 const lightHour = computed(() => {
   const v = settings.value.light
   if (v === 'manual') return settings.value.hour
   if (v === 'auto') return props.autoHour
-  return LIGHT_HOURS[v]
+  return frameHour(v)
 })
 const clockText = computed(() => formatClock(lightHour.value))
+// 日出 / 日落读数：正好就是「日出」「落日」两个关键帧的落点
+// 经纬度用数字输入框而不是滑杆：±180° 摊在 100px 的滑杆上，一像素就是 3.6°，填不准。
+// 写成「:value + @input」而不是 v-model：正在输入的「22.」「-」这类半截不要写回 settings，
+// 否则每次回灌都会把光标怼到末尾。清空也不写回，失焦时再恢复成存着的值。
+function onCoord(key: 'lat' | 'lon', min: number, max: number, e: Event) {
+  const el = e.target as HTMLInputElement
+  const raw = el.value.trim()
+  if (!raw || raw === '-' || raw.endsWith('.')) return
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return
+  const v = Math.round(Math.min(max, Math.max(min, n)) * 100) / 100
+  if (v !== settings.value[key]) settings.value[key] = v
+}
+function restoreCoord(key: 'lat' | 'lon', e: Event) {
+  ;(e.target as HTMLInputElement).value = String(settings.value[key])
+}
+
+const sunText = computed(
+  () =>
+    props.lightFrames.length
+      ? `日出 ${formatClock(frameHour('sunrise'))} · 日落 ${formatClock(frameHour('sunset'))}`
+      : '',
+)
 function onHour(e: Event) {
   settings.value.hour = Number((e.target as HTMLInputElement).value)
 }
@@ -57,6 +88,8 @@ const dirty = computed(() => ({
   showHouse: differs('showHouse'),
   houseX: differs('houseX'),
   horizon: differs('horizon'),
+  lat: differs('lat'),
+  lon: differs('lon'),
   celestial: differs('celestial'),
   fpsCap: differs('fpsCap'),
   maxDpr: differs('maxDpr'),
@@ -309,7 +342,7 @@ onMounted(() => {
         <select v-model="settings.light" aria-label="光影">
           <option value="auto">自动 · {{ LIGHTS[props.autoLightKey].label }}</option>
           <option value="manual">手动</option>
-          <option v-for="key in LIGHT_KEYS" :key="key" :value="key">{{ LIGHTS[key].label }} · {{ formatClock(LIGHT_HOURS[key]) }}</option>
+          <option v-for="key in LIGHT_KEYS" :key="key" :value="key">{{ LIGHTS[key].label }} · {{ formatClock(frameHour(key)) }}</option>
         </select>
       </span>
       <ResetBtn :show="dirty.light" label="光影" @reset="resetKey('light')" />
@@ -329,6 +362,42 @@ onMounted(() => {
       />
       <ResetBtn :show="dirty.hour" label="时刻" @reset="resetKey('hour')" />
     </label>
+
+    <template v-if="autoLight">
+      <label class="field" title="纬度：决定昼长——越往北，冬天越短、夏天越长（默认取广东 22.54）">
+        <span>纬度</span>
+        <input
+          :value="settings.lat"
+          class="coord"
+          type="number"
+          inputmode="decimal"
+          min="-66"
+          max="66"
+          step="0.01"
+          aria-label="纬度（正 = 北纬）"
+          @input="onCoord('lat', -66, 66, $event)"
+          @blur="restoreCoord('lat', $event)"
+        />
+        <ResetBtn :show="dirty.lat" label="纬度" @reset="resetKey('lat')" />
+      </label>
+      <label class="field" title="经度：决定太阳正午落在钟点表的哪个时刻（东经 120° 是 UTC+8 的中央经线）">
+        <span>经度</span>
+        <input
+          :value="settings.lon"
+          class="coord"
+          type="number"
+          inputmode="decimal"
+          min="-180"
+          max="180"
+          step="0.01"
+          aria-label="经度（正 = 东经）"
+          @input="onCoord('lon', -180, 180, $event)"
+          @blur="restoreCoord('lon', $event)"
+        />
+        <ResetBtn :show="dirty.lon" label="经度" @reset="resetKey('lon')" />
+      </label>
+      <div class="sun">{{ sunText }}</div>
+    </template>
 
     <div class="sep"></div>
 

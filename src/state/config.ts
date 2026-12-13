@@ -4,6 +4,7 @@
 import { useStorage } from '@vueuse/core'
 import { HOUSE_X, TURBINE_X } from '../render/framing'
 import type { LightKey, SeasonKey } from './palette'
+import { DEFAULT_PLACE } from './solar'
 
 const STORAGE_KEY = 'anemoi.config.v2'
 const LEGACY_KEY = 'ascii_wheat_wallpaper_config_v1'
@@ -24,8 +25,10 @@ export interface Pos {
 
 export interface Settings {
   season: SeasonSetting // auto | spring | summer | autumn | winter
-  light: LightSetting // auto（跟真实时间）| manual（滑块调时刻）| 五个固定挡位
+  light: LightSetting // auto（跟真实时间与当天的日出日落）| manual（滑块调时刻）| 六个固定挡位
   hour: number // 手动模式下的时刻（0..24 小数）
+  lat: number // 纬度（正 = 北纬）：日出、日落、正午都按它算
+  lon: number // 经度（正 = 东经）：决定太阳正午落在钟点表的哪个时刻
   windSpeed: number
   windAuto: boolean // 自动风：风力 / 风向自己随机（幅度小、换向慢），开着时 windSpeed 只当基准
   waveAmp: number
@@ -53,6 +56,8 @@ export const DEFAULT_SETTINGS: Settings = {
   season: 'auto',
   light: 'auto',
   hour: 17.2,
+  lat: DEFAULT_PLACE.lat,
+  lon: DEFAULT_PLACE.lon,
   windSpeed: 0.5,
   windAuto: true,
   waveAmp: 1.1,

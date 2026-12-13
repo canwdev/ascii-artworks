@@ -4,6 +4,8 @@ import { useDocumentVisibility, useIntervalFn, useNow } from '@vueuse/core'
 import { AnemoiEngine } from './render/engine'
 import { settings, resetSettings } from './state/config'
 import { autoLightKey, autoSeasonKey, clockHour, formatDate } from './state/auto'
+import { lightFrames } from './state/palette'
+import { sunTimes } from './state/solar'
 import HudPanel from './components/HudPanel.vue'
 import FabButton from './components/FabButton.vue'
 
@@ -19,9 +21,14 @@ const visibility = useDocumentVisibility()
 const foreground = computed(() => visibility.value === 'visible')
 
 const seasonKey = computed(() => (settings.value.season === 'auto' ? autoSeasonKey(now.value) : settings.value.season))
-// 自动模式下当前最接近的挡位（只用来给面板上的选项起名字）
-const autoLight = computed(() => autoLightKey(now.value))
+// 当天的日出 / 日落，以及据此铺出来的光位关键帧（冬至落日 16:49、夏至 19:11）：
+// 引擎自己也会算一份（它得按真实时间跑），这边只给面板显示用
+const place = computed(() => ({ lat: settings.value.lat, lon: settings.value.lon }))
+const sun = computed(() => sunTimes(now.value, place.value))
+const frames = computed(() => lightFrames(sun.value))
 const autoHour = computed(() => clockHour(now.value))
+// 自动模式下当前最接近的挡位（只用来给面板上的选项起名字）
+const autoLight = computed(() => autoLightKey(autoHour.value, frames.value))
 const today = computed(() => formatDate(now.value))
 
 onMounted(() => {
@@ -29,6 +36,7 @@ onMounted(() => {
   engine = eng
   eng.setSeason(seasonKey.value)
   eng.setHour(settings.value.hour)
+  eng.setPlace(settings.value.lat, settings.value.lon)
   eng.setLightMode(settings.value.light)
   eng.setWindSpeed(settings.value.windSpeed)
   eng.setWindAuto(settings.value.windAuto)
@@ -70,6 +78,7 @@ onMounted(() => {
       '[anemoi] 控制台可调：',
       '  __anemoi.setSpeed(20)  时间倍率（1 = 正常）',
       '  __anemoi.reshuffle()   换一屏',
+      '  __anemoi.setPlace(23.1, 113.3)  改经纬度（影响日出日落）',
       '  __anemoiReset()        恢复默认设置',
     ].join('\n'),
   )
@@ -162,6 +171,7 @@ watch(
   () => settings.value.lens,
   (v) => engine?.setLens(v),
 )
+watch([() => settings.value.lat, () => settings.value.lon], ([lat, lon]) => engine?.setPlace(lat, lon))
 watch(
   () => settings.value.maxDpr,
   (v) => engine?.setMaxDpr(v),
@@ -180,6 +190,7 @@ watch(
     :season-key="seasonKey"
     :auto-light-key="autoLight"
     :auto-hour="autoHour"
+    :light-frames="frames"
     :today="today"
     @hide="settings.hidden = true"
     @reshuffle="reshuffle"
