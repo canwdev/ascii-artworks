@@ -23,6 +23,8 @@ export interface RenderCtx {
   palette: Palette
   season: Season
   stops: RGB[]
+  /** 八个色标的纵向位置（随地平线缩放，CPU 侧取底色用） */
+  stopY: number[]
   atlasIndex: GlyphIndex
   time: number
   windSpeed: number

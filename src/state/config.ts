@@ -34,6 +34,7 @@ export interface Settings {
   hidden: boolean // 面板当前是否收起成贴边齿轮；网页与 WE 默认都先显示齿轮
   showTurbine: boolean
   turbineX: number // 风机横向位置：0 = 最左，1 = 最右；默认在黄金分割线 0.618
+  horizon: number // 地平线纵向位置：0 = 贴顶（全是田地），1 = 贴底（全是天空）；默认黄金分割 0.382
   celestial: CelestialMode // auto | sun | moon | off
   fpsCap: number // 0 = 跟随刷新率；其余会吸附到刷新率的整数分之一，节奏才均匀。默认 30：壁纸常年挂在后台，没必要跑满刷新率
   maxDpr: number // 绘制缓冲的 DPR 目标：0 = 自动（跟随屏幕，封顶 2）；其余是绝对值
@@ -54,6 +55,7 @@ export const DEFAULT_SETTINGS: Settings = {
   hidden: true,
   showTurbine: true,
   turbineX: 0.618,
+  horizon: 0.382,
   celestial: 'auto',
   fpsCap: 30,
   maxDpr: 0,

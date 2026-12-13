@@ -52,6 +52,7 @@ const dirty = computed(() => ({
   lens: differs('lens'),
   showTurbine: differs('showTurbine'),
   turbineX: differs('turbineX'),
+  horizon: differs('horizon'),
   celestial: differs('celestial'),
   fpsCap: differs('fpsCap'),
   maxDpr: differs('maxDpr'),
@@ -354,6 +355,19 @@ onMounted(async () => {
       </button>
       <ResetBtn :show="dirty.celestial" label="天体" @reset="resetKey('celestial')" />
     </div>
+
+    <label class="slider" title="地平线高度：往上抬 = 天空变窄、田地变宽">
+      <span>地平线</span>
+      <input
+        v-model.number="settings.horizon"
+        type="range"
+        min="0.18"
+        max="0.78"
+        step="0.005"
+        aria-label="地平线高度"
+      />
+      <ResetBtn :show="dirty.horizon" label="地平线" @reset="resetKey('horizon')" />
+    </label>
 
     <div class="sep"></div>
 

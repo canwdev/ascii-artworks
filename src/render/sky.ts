@@ -40,7 +40,7 @@ void main() {
     // 只在云的边缘撒一圈字形：云芯交给柔和的云体，被大字块盖住的云又像横线又像脏点。
     // 贴近地平线的那几行不再出字，否则云体淡掉了、字还浮在天地交界处。
     vec2 cloud = cloudAt(vec2(nx, ny));
-    if (cloud.x > 0.05 && cloud.x < 0.46 && ny < CLOUD_RIM - 0.06) {
+    if (cloud.x > 0.05 && cloud.x < 0.46 && ny < uCloudRim - 0.06) {
       float q = cloud.x / 0.46;
       gid = uCloudG[q < 0.4 ? 0 : (q < 0.75 ? 2 : 3)];
       rgb = mix(rgb, uCloudColor * 1.03, 0.18);

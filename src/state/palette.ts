@@ -423,7 +423,33 @@ export function interpolatePalette(fromP: Palette, toP: Palette, rawT: number): 
 // 天空/麦田的 8 段竖直渐变：
 //   0 ~ .395 天空（越靠地平线越亮），.395 ~ .415 是地平线处的窄过渡（保证天地分界干脆），
 //   .415 之后全部是麦田（远 → 近）。原版把麦色一直插值到 .47，会在地平线下拖出一条白雾。
+// 这八个位置是「默认地平线」下的样子；地平线可以调，真实位置由
+// stopPositions() 按当前地平线整段缩放出来（天空段与田地段各缩各的）。
 export const STOPS: number[] = [0.0, 0.13, 0.26, 0.34, 0.395, 0.415, 0.63, 1.0]
+
+/** 默认地平线（黄金分割 0.382，与 framing.GOLDEN_MINOR 一致）：STOPS 就是在这个取值下标定的 */
+export const DEFAULT_HORIZON = 0.382
+
+/**
+ * 把 STOPS 按当前地平线重新摊开：地平线以上的五段按 `h / 默认值` 缩放，
+ * 以下的田地段按剩余高度同比例缩放。地平线 = 默认值时与原表逐项相等。
+ */
+export function stopPositions(horizon: number): number[] {
+  const h = clamp(horizon, 0.06, 0.94)
+  const sky = h / DEFAULT_HORIZON
+  const field = (1 - h) / (1 - DEFAULT_HORIZON)
+  const cut = STOPS[5] * sky
+  return [
+    STOPS[0] * sky,
+    STOPS[1] * sky,
+    STOPS[2] * sky,
+    STOPS[3] * sky,
+    STOPS[4] * sky,
+    cut,
+    cut + (STOPS[6] - STOPS[5]) * field,
+    1,
+  ]
+}
 
 export function gradientStops(p: Palette): RGB[] {
   const d = clamp(p.dayT, 0, 1)
@@ -453,12 +479,12 @@ export function gradientStops(p: Palette): RGB[] {
 }
 
 // CPU 侧同样的渐变求值，给粒子/星点算"压在什么底色上"
-export function gradientAt(stops: RGB[], ny: number): RGB {
+export function gradientAt(stops: RGB[], stopY: readonly number[], ny: number): RGB {
   const y = clamp(ny, 0, 1)
-  for (let i = 0; i < STOPS.length - 1; i++) {
-    if (y <= STOPS[i + 1]) {
-      const span = STOPS[i + 1] - STOPS[i] || 1
-      return mixColor(stops[i], stops[i + 1], (y - STOPS[i]) / span)
+  for (let i = 0; i < stopY.length - 1; i++) {
+    if (y <= stopY[i + 1]) {
+      const span = stopY[i + 1] - stopY[i] || 1
+      return mixColor(stops[i], stops[i + 1], (y - stopY[i]) / span)
     }
   }
   return stops[stops.length - 1]

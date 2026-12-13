@@ -133,21 +133,23 @@ float windWave(vec2 nv, float t, float ring) {
 
 export const SKYGRAD = /* glsl */ `
 uniform vec3 uStops[8];
+uniform float uStopY[8];    // 八个色标的纵向位置（随地平线缩放，见 palette.stopPositions）
 uniform vec3 uHorizonGlow;
 uniform float uGlowStrength;
 uniform float uGlowY;
 uniform vec3 uCelestial;     // xy: 天体归一化位置, z: 柔光强度
 uniform vec3 uCelestialTint;  // 天体光色（暖阳 / 冷月）
-// 八个色标（0, .13, .26, .34, .395, .415, .63, 1）竖直插值：前五段是天空，后三段是麦田
+// 八个色标竖直插值：前六段是天空，后三段是麦田。分界位置由地平线决定，
+// 所以地平线抬高时，天色的分层与那条窄过渡会一起往上走，而不是背景留在原地。
 vec3 skyBase(float ny) {
   float y = clamp(ny, 0.0, 1.0);
-  if (y < 0.13) return mix(uStops[0], uStops[1], y / 0.13);
-  if (y < 0.26) return mix(uStops[1], uStops[2], (y - 0.13) / 0.13);
-  if (y < 0.34) return mix(uStops[2], uStops[3], (y - 0.26) / 0.08);
-  if (y < 0.395) return mix(uStops[3], uStops[4], (y - 0.34) / 0.055);
-  if (y < 0.415) return mix(uStops[4], uStops[5], (y - 0.395) / 0.02);
-  if (y < 0.63) return mix(uStops[5], uStops[6], (y - 0.415) / 0.215);
-  return mix(uStops[6], uStops[7], clamp((y - 0.63) / 0.37, 0.0, 1.0));
+  for (int i = 0; i < 7; i++) {
+    if (y < uStopY[i + 1]) {
+      float span = max(uStopY[i + 1] - uStopY[i], 1e-5);
+      return mix(uStops[i], uStops[i + 1], clamp((y - uStopY[i]) / span, 0.0, 1.0));
+    }
+  }
+  return uStops[7];
 }
 // 地平线辉光：一条加性的柔光带，模仿参考图里太阳/月亮压在地平线上的雾光
 // （只作用在地平线以上的天空，免得把近处的麦田冲成白雾）
@@ -180,8 +182,11 @@ float cloudNoise(vec2 p) {
   return vnoise(p) * 0.70 + vnoise(p * 2.2 + vec2(7.3, 1.7)) * 0.30;
 }
 
-// 云的可见高度上限；贴到地平线的那一段必须淡到 0，否则会在天地交界处切出一条直线。
-#define CLOUD_RIM 0.355
+// 云的可见高度上限（归一化到屏幕）：由地平线决定，引擎每帧写一次。
+// 贴到地平线的那一段必须淡到 0，否则会在天地交界处切出一条直线。
+uniform float uCloudRim;
+// 云线处的噪声纵坐标：云场按「天空占比」铺满 uCloudRim，天空变高变矮时整片云跟着伸缩
+#define CLOUD_SPAN 2.31
 
 // 漂移量只能来自 uCloudDrift（一个累计量），不能写成 uTime × 风速：
 // 那样风速一变，整片云就按已经过去的时间倍数瞬移出去（阵风一吹就是一屏）。
@@ -195,11 +200,14 @@ float cloudNoise(vec2 p) {
 // 现在错速只体现在两层各自的平移速度上，任何一层都不会被剪切。
 // x: 覆盖度 0..1，y: 云顶受光程度 -1..1
 vec2 cloudAt(vec2 nv) {
-  float ph = smoothstep(0.0, CLOUD_RIM, nv.y);
+  // 纵向先归一化到「天空占比」：0 = 天顶，1 = 云线。
+  // 地平线一抬，云的形状与位置跟着整片天空一起缩上去，而不是留在原地被裁掉。
+  float nn = nv.y / max(uCloudRim, 1e-3);
+  float ph = smoothstep(0.0, 1.0, nn);
   // 噪声域横坐标跟着屏幕宽高比走：否则竖屏上云被抻成一条条细竖带。
   // 漂移量在同一个噪声域里，所以它必须乘上同一个缩放（uCloudDrift 的单位是「屏宽」）。
   float asx = cloudScaleX();
-  vec2 uv = vec2(nv.x * 6.0 * asx, nv.y * 6.5) + uCloudSeed.xy;
+  vec2 uv = vec2(nv.x * 6.0 * asx, nn * CLOUD_SPAN) + uCloudSeed.xy;
   vec2 cpNear = uv - vec2(uCloudDrift * 6.0 * asx, 0.0);      // 天顶这一侧：满速
   vec2 cpFar = uv - vec2(uCloudDrift * 2.7 * asx, 0.0);       // 贴地平线：0.45 × 速度
   float nNear = cloudNoise(cpNear);
@@ -214,7 +222,8 @@ vec2 cloudAt(vec2 nv) {
 
 // 把云压进底色。只跑在天空那一条带上，下面的麦田和天上的星都不用付这个钱。
 vec3 cloudOver(vec3 bg, vec2 nv) {
-  if (nv.y > CLOUD_RIM) return bg;
+  float nn = nv.y / max(uCloudRim, 1e-3);
+  if (nn > 1.0) return bg;
   vec2 c = cloudAt(nv);
   if (c.x <= 0.002) return bg;
   // 云顶接光、云底压暗，只做明度差不去混白色：混白会让云发灏、脏。
@@ -224,6 +233,7 @@ vec3 cloudOver(vec3 bg, vec2 nv) {
   // 但只掺一点点：掺多了云就洗成和天空同色的灰。
   ink = mix(ink, bg, 0.05);
   // 越低越淡，到地平线（CLOUD_RIM）时已经完全并进天色，不留切线
-  float fade = 1.0 - smoothstep(0.2, CLOUD_RIM, nv.y);
+  // 0.563 / 1.0 是原来 0.2 / 0.355 在归一化坐标里的位置
+  float fade = 1.0 - smoothstep(0.563, 1.0, nn);
   return mix(bg, ink, c.x * 0.68 * fade);
 }`

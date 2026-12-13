@@ -22,6 +22,7 @@ import {
   cloneSeasonLight,
   interpolatePalette,
   gradientStops,
+  stopPositions,
   lightAt,
   mixColor,
   lerp,
@@ -48,6 +49,17 @@ const FONT_STACK = '"JetBrains Mono", "Fira Code", "SF Mono", "Cascadia Code", C
 // 风力拉满也还有两分多钟。无风时也留一丝极慢的向右漂移，画面不至于彻底死掉。
 const CLOUD_CALM_DRIFT = 0.0012
 const CLOUD_WIND_DRIFT = 0.0035
+
+/** 天体关掉后天体光影的保留比例：曝光向中性收敛、柔光只剩三成 */
+const CELESTIAL_OFF_DIM = 0.3
+
+/** 云线相对地平线的高度比：默认构图下云线是 0.355、地平线是 0.382 */
+const CLOUD_RIM_RATIO = 0.355 / GOLDEN_MINOR
+const CLOUD_RIM_AT_DEFAULT = GOLDEN_MINOR * CLOUD_RIM_RATIO
+
+/** 地平线可调范围：上下各留一点，免得天空 / 田地彻底消失 */
+const MIN_HORIZON = 0.18
+const MAX_HORIZON = 0.78
 
 /** 云在给定风速下的漂移速率。开方把大风段压扁：风从 0.5 拉到 2.8 只快一倍多，不会快到失真 */
 function cloudDriftRate(w: number): number {
@@ -89,6 +101,8 @@ function makeUniforms(atlas: Atlas) {
     uRippleAngle: { value: 0.22 },
     uRippleCount: { value: 0 },
     uStops: { value: Array.from({ length: 8 }, () => new THREE.Vector3()) },
+    // 八个色标的纵向位置：随地平线缩放（见 palette.stopPositions）
+    uStopY: { value: [...stopPositions(GOLDEN_MINOR)] },
     uHorizonGlow: { value: new THREE.Vector3(1, 1, 1) },
     uGlowStrength: { value: 0 },
     uGlowY: { value: GOLDEN_MINOR },
@@ -101,6 +115,8 @@ function makeUniforms(atlas: Atlas) {
     uCloudSeed: { value: new THREE.Vector3(17, 41, 0.5) },
     // 云漂了多远（屏宽，带符号）。CPU 侧积分后写入，不跟着 uTime 现算
     uCloudDrift: { value: 0 },
+    // 云的可见上限（屏幕归一化）：跟着地平线走，云才会跟天空一起伸缩
+    uCloudRim: { value: CLOUD_RIM_AT_DEFAULT },
     uHillSeed: { value: new THREE.Vector4(7.2, 0.6, 15, -1.2) },
     uHillAmp: { value: 1.3 },
     uHillBase: { value: 1.54 },
@@ -158,6 +174,7 @@ export class AnemoiEngine {
   paused: boolean
   showTurbine: boolean
   turbineX: number // 风机横向位置：0 = 最左，1 = 最右（默认是黄金分割线）
+  horizon: number // 地平线纵向位置：0 = 贴顶，1 = 贴底（默认是黄金分割线）
   hour: number // 实际渲染用的时刻：切挡位时会自己滑过去
   time: number
   dpr: number
@@ -174,6 +191,8 @@ export class AnemoiEngine {
 
   palette: Palette
   stops: RGB[]
+  /** 八个色标的纵向位置：随地平线缩放 */
+  stopY: number[]
 
   cellW: number
   cellH: number
@@ -239,6 +258,7 @@ export class AnemoiEngine {
     this.paused = false
     this.showTurbine = true
     this.turbineX = GOLDEN
+    this.horizon = GOLDEN_MINOR
     this.celestial = 'auto'
     this.hour = clockHour()
     this.time = 0
@@ -261,6 +281,7 @@ export class AnemoiEngine {
 
     this.palette = cloneSeasonLight(this.seasonKey, lightAt(this.hour))
     this.stops = gradientStops(this.palette)
+    this.stopY = stopPositions(GOLDEN_MINOR)
     this._targetHour = this.hour
     this._paletteHour = this.hour
     this._prevSeason = this.seasonKey
@@ -459,7 +480,7 @@ export class AnemoiEngine {
     const cols = Math.max(1, Math.ceil(buf0.x / cellPxW))
     const rows = Math.max(1, Math.ceil(buf0.y / cellPxH))
     // 地平线落在黄金分割线上：天空 38.2% / 田地 61.8%
-    const horizonRow = Math.round(rows * GOLDEN_MINOR)
+    const horizonRow = Math.round(rows * clamp(this.horizon, MIN_HORIZON, MAX_HORIZON))
 
     this.cellW = cellPxW / this.dpr
     this.cellH = cellPxH / this.dpr
@@ -554,6 +575,12 @@ export class AnemoiEngine {
     const stops = gradientStops(p)
     this.stops = stops
     stops.forEach((c, i) => this.U.uStops.value[i].set(c[0] / 255, c[1] / 255, c[2] / 255))
+    // 色标位置跟着地平线走：背景（天际线分层 + 天地交界那条窄过渡）才会一起移动
+    const horizonFrac = this.horizonFrac()
+    this.stopY = stopPositions(horizonFrac)
+    this.stopY.forEach((y, i) => (this.U.uStopY.value[i] = y))
+    // 云线同理：地平线抬高，整片云跟着往上收（默认构图下仍是 0.355，云型一比一不变）
+    this.U.uCloudRim.value = horizonFrac * CLOUD_RIM_RATIO
     this.U.uCloudColor.value.set(p.cloudColor[0] / 255, p.cloudColor[1] / 255, p.cloudColor[2] / 255)
     this.U.uHorizonGlow.value.set(p.horizonGlow[0] / 255, p.horizonGlow[1] / 255, p.horizonGlow[2] / 255)
     this.U.uGlowStrength.value = p.glowStrength
@@ -653,12 +680,14 @@ export class AnemoiEngine {
       dirty = true
     }
 
-    const arc = celestialArc(this.celestial, this.palette.isDay, this.hour)
+    const arc = celestialArc(this.celestial, this.palette.isDay, this.hour, this.horizonFrac())
     const day = this.palette.isDay
     const peak = day ? 1.12 : 1.07
     const base = day ? 0.85 : 0.94
-    const targetExposure = base + (peak - base) * arc.height
-    const targetGlow = arc.isSun ? 1.1 : 0.9
+    // 关掉天体后不打光就没主角：曝光拉回中性、柔光只留一小撮（否则天空会有一团没来由的亮斑）
+    const dim = arc.visible ? 1 : CELESTIAL_OFF_DIM
+    const targetExposure = lerp(1, base + (peak - base) * arc.height, dim)
+    const targetGlow = (arc.isSun ? 1.1 : 0.9) * dim
     const k = 1 - Math.exp(-d * 1.8)
     this.exposure += (targetExposure - this.exposure) * k
     this.glowAmt += (targetGlow - this.glowAmt) * k
@@ -803,6 +832,34 @@ export class AnemoiEngine {
   setTurbineX(x: number) {
     this.turbineX = Number.isFinite(x) ? clamp(x, 0, 1) : GOLDEN
     this._dirty = true
+  }
+
+  /** 地平线在屏幕上的实际占比（按格子取整后的值；布局还没算出来时退回设置值） */
+  private horizonFrac(): number {
+    return this.grid.rows > 1 ? this.grid.horizonRow / this.grid.rows : this.horizon
+  }
+
+  /**
+   * 地平线纵向位置（0..1，从上往下量）。只重算分界那一行 + 依赖它的几何，
+   * 不整套 resize：拖滑杆时不必重测字体、重开渲染目标。
+   */
+  setHorizon(y: number) {
+    const next = Number.isFinite(y) ? clamp(y, MIN_HORIZON, MAX_HORIZON) : GOLDEN_MINOR
+    if (next === this.horizon) return
+    this.horizon = next
+    const { cols, rows, horizonRow } = this.grid
+    const row = Math.round(rows * next)
+    if (row === horizonRow) {
+      this._dirty = true
+      return
+    }
+    this.grid = { cols, rows, horizonRow: row }
+    this.U.uHorizon.value = row
+    this.U.uGlowY.value = (row + 0.5) / rows
+    this.field.rebuild(this.grid)
+    this.entities.init(this.grid)
+    // 背景渐变的分层位置也要跟着重推（色标位置由地平线算）
+    this.applyPaletteUniforms()
   }
 
   setCelestial(mode: CelestialMode) {
@@ -1039,6 +1096,7 @@ export class AnemoiEngine {
       palette: this.palette,
       season: this.season,
       stops: this.stops,
+      stopY: this.stopY,
       atlasIndex: this.glyphIndex,
       time: this.time,
       windSpeed: this.windSpeed,

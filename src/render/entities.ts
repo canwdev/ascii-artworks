@@ -9,7 +9,7 @@ import { mixColor, gradientAt, clamp } from '../state/palette'
 import type { RGB, WeatherType } from '../state/palette'
 import type { CelestialMode } from '../state/config'
 import type { EntityUpdateCtx, Grid, RenderCtx } from './types'
-import { GOLDEN_TINY } from './framing'
+import { GOLDEN_MINOR, GOLDEN_TINY } from './framing'
 import { TAU, chance, int, range, stream } from './random'
 import type { Rng } from './random'
 import { MAX_RIPPLES } from './glsl'
@@ -45,18 +45,30 @@ export interface CelestialArc {
   y: number
   t: number // 弧线参数 0..1
   height: number // 0..1，离地平线的高度
-  visible: boolean // 关掉天体时仍然参与打光，只是不画那一片字形
+  visible: boolean // 关掉天体时只是不画那一片字形，打光降为三成（见 engine 的 CELESTIAL_OFF_DIM）
 }
 
-export function celestialArc(celestial: CelestialMode, isDay: boolean, hour: number): CelestialArc {
-  // 关掉天体只是不画它，曝光与柔光得留着：那就按当前天色推断该是谁在天上
+// 天体在天空里的纵向范围（占天空高度的比例，从上往下量）：
+// 天顶 0.183、贴地平线 0.811。这两个数是按默认地平线 0.382 反推的（0.07 / 0.31），
+// 换成比例后地平线一抬，天体就跟着整片天空一起收上去，而不是定在屏幕原处。
+const ARC_TOP = 0.07 / GOLDEN_MINOR // ≈ 0.183
+const ARC_BOTTOM = 0.31 / GOLDEN_MINOR // ≈ 0.811
+
+export function celestialArc(
+  celestial: CelestialMode,
+  isDay: boolean,
+  hour: number,
+  horizon: number = GOLDEN_MINOR,
+): CelestialArc {
+  // 关掉天体只是不画它，位形还得算（打光仍在，只是淡掉）：那就按当前天色推断该是谁在天上
   const visible = !!celestial && celestial !== 'off'
   const isSun = visible ? celestial === 'sun' || (celestial === 'auto' && isDay) : isDay
   // 白天 6:00 起、夜里 18:00 起各自走一条从左到右的弧线
   const rawT = isSun ? (hour - 6) / 12 : ((((hour - 18) % 24) + 24) % 24) / 12
   const t = clamp(rawT, 0, 1)
   const height = Math.sin(Math.PI * t)
-  return { isSun, x: 0.1 + 0.8 * t, y: 0.07 + (1 - height) * 0.24, t, height, visible }
+  const y = horizon * (ARC_TOP + (1 - height) * (ARC_BOTTOM - ARC_TOP))
+  return { isSun, x: 0.1 + 0.8 * t, y, t, height, visible }
 }
 
 interface Star {
@@ -493,7 +505,7 @@ export function createEntities(): Entities {
   // 太阳 / 月亮：画在风机之前（叶片压在它上面），按当前时刻落在天空弧线上
   function collectCelestial(ctx: RenderCtx, out: number[]) {
     const { celestial, hour, grid, cellW, cellH, w, h, palette, stops, atlasIndex } = ctx
-    const arc = celestialArc(celestial, palette.isDay, hour)
+    const arc = celestialArc(celestial, palette.isDay, hour, grid.horizonRow / grid.rows)
     if (!arc.visible) return
 
     const isSun = arc.isSun
@@ -536,7 +548,7 @@ export function createEntities(): Entities {
         } else {
           // 暗面：只留一层极淡的轮廓，新月时也能看出位置
           const ch = d < 0.78 ? '.' : '·'
-          const tint = mixColor(gradientAt(stops, (row + 0.5) / grid.rows), palette.celestialColor, 0.2)
+          const tint = mixColor(gradientAt(stops, ctx.stopY, (row + 0.5) / grid.rows), palette.celestialColor, 0.2)
           push(out, col, row, atlasIndex[ch], tint, 0)
         }
       }
@@ -553,9 +565,12 @@ export function createEntities(): Entities {
 
     // 风机：横向位置由滑杆决定（默认黄金分割线，距左侧 61.8%），
     // 轮毂高度也在黄金分割链上（距顶部 23.6%），塔基还是压在地平线下面的田里。
+    // 地平线可调后，轮毂改跟地平线保持固定落差（默认构图下仍是 23.6%，塔高不随滑杆变），
+    // 否则地平线一抬高，风机就只剩半截。
     const hubCol = Math.round(cols * clamp(ctx.turbineX, 0, 1))
     const baseRow = Math.min(rows - 4, horizonRow + Math.max(4, Math.floor(rows * 0.08)))
-    const hubRow = Math.max(4, Math.min(baseRow - 8, Math.round(rows * GOLDEN_TINY)))
+    const hubLift = Math.round(rows * (GOLDEN_MINOR - GOLDEN_TINY))
+    const hubRow = Math.max(4, Math.min(baseRow - 8, horizonRow - hubLift))
     const bladeLenPx = Math.max(cellH * 5.5, Math.min(w, h) * 0.145)
 
     const gMain = atlasIndex['|']
@@ -602,7 +617,7 @@ export function createEntities(): Entities {
         // 原版用 shadowBlur 给叶片加柔光；这里先铺一层粗笔画当光晕，
         // 再盖一层细的，效果等价但只有一次实例化
         const ny = (row + 0.5) / grid.rows
-        push(out, col, row, gHalo, mixColor(gradientAt(ctx.stops, ny), color, 0.28), 0)
+        push(out, col, row, gHalo, mixColor(gradientAt(ctx.stops, ctx.stopY, ny), color, 0.28), 0)
         push(out, col, row, i === steps ? gTip : gBlade, color, 1)
       }
     }
@@ -612,10 +627,10 @@ export function createEntities(): Entities {
 
   // 星、星座、流星、鸟、天气、萤火：麦田之后画，永远在最上层
   function collectFront(ctx: RenderCtx, out: number[]) {
-    const { grid, palette, stops, atlasIndex, time } = ctx
+    const { grid, palette, stops, stopY, atlasIndex, time } = ctx
     const { cols, rows, horizonRow } = grid
 
-    const bgAt = (row: number) => gradientAt(stops, (row + 0.5) / rows)
+    const bgAt = (row: number) => gradientAt(stops, stopY, (row + 0.5) / rows)
 
     if (palette.starAlpha > 0.02) {
       for (const s of stars) {

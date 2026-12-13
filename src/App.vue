@@ -36,6 +36,7 @@ onMounted(() => {
   eng.setPaused(settings.value.paused)
   eng.setShowTurbine(settings.value.showTurbine)
   eng.setTurbineX(settings.value.turbineX)
+  eng.setHorizon(settings.value.horizon)
   eng.setCelestial(settings.value.celestial)
   eng.setLens(settings.value.lens)
   eng.setMaxDpr(settings.value.maxDpr)
@@ -106,6 +107,10 @@ watch(
 watch(
   () => settings.value.turbineX,
   (v) => engine?.setTurbineX(v),
+)
+watch(
+  () => settings.value.horizon,
+  (v) => engine?.setHorizon(v),
 )
 watch(
   () => settings.value.celestial,
