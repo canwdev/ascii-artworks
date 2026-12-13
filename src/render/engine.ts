@@ -79,10 +79,26 @@ const PALETTE_STEP = 1 / 60
 /** 帧率低于这个值时不再跟垂直同步空转（rAF 每秒会醒 60~144 次，只为立刻 return） */
 const TIMER_FPS = 15
 
+/**
+ * 自动风：目标风力 / 风向每隔 WIND_AUTO_MIN~WIND_AUTO_MAX 秒重掷一次，
+ * 风本身用 WIND_AUTO_TAU 这个时间常数缓过去（换向 = 先慢慢停再转过去，不会一步跳变）。
+ * 幅度只取滑块上限（±2.8）的三成左右：这是壁纸，不是天气预报。
+ */
+const WIND_AUTO_TAU = 4.5
+const WIND_AUTO_MIN = 12
+const WIND_AUTO_MAX = 28
+const WIND_AUTO_PEAK = 0.8
+
 /** 云在给定风速下的漂移速率。开方把大风段压扁：风从 0.5 拉到 2.8 只快一倍多，不会快到失真 */
 function cloudDriftRate(w: number): number {
   const dir = w < 0 ? -1 : 1
   return dir * (CLOUD_CALM_DRIFT + CLOUD_WIND_DRIFT * Math.sqrt(Math.abs(w)))
+}
+
+/** 自动风的一次抽签：七成小风（方向各半），三成几乎静风。整体比滑杆柔软得多 */
+function rollWindTarget(rng: Rng): number {
+  if (chance(rng, 0.3)) return range(rng, -0.08, 0.08)
+  return (chance(rng, 0.5) ? -1 : 1) * range(rng, 0.2, WIND_AUTO_PEAK)
 }
 
 function measureCell(fontSize: number): { cellW: number; cellH: number } {
@@ -285,15 +301,17 @@ export class AnemoiEngine {
   private _lastInput: number
   private _atlasKey!: string
   private _cleanup: () => void
-  // 低频随机事件：流星 / 鸟群 / 阵风
+  // 低频随机事件：流星 / 鸟群
   private _evRng: Rng
   private _eventTimer: number
-  private _gust: number
-  // 云的漂移：累计位移 + 低通过后的风速（草可以跟着阵风跑，云不行）
+  // 自动风：开关 + 滑块那个「基准值」+ 当前目标 + 下一次重掷的倒计时（见 updateWind）
+  private _windAuto: boolean
+  private _windBase: number
+  private _windTarget: number
+  private _windTimer: number
+  // 云的漂移：累计位移 + 低通过后的风速（云的惯性大，风变了要几秒才跟上）
   private _cloudDrift: number
   private _cloudWind: number
-  // 自动涟漪：不在事件表里，频率高得多
-  private _rippleTimer: number
   // 草地稀疏度的种子扰动（秋季不该每屏都一样密）
   private _sparsityJitter: number
   // 光影：时刻自己缓动，调色板由时刻算出来；换季另有一套淡入
@@ -382,8 +400,10 @@ export class AnemoiEngine {
     this.seed = 0
     this._evRng = stream(0, 'events')
     this._eventTimer = 0
-    this._rippleTimer = 0
-    this._gust = 0
+    this._windAuto = false
+    this._windBase = 0.5
+    this._windTarget = 0.5
+    this._windTimer = 0
     this._cloudDrift = 0
     this._cloudWind = 0
     this._sparsityJitter = 1
@@ -538,9 +558,6 @@ export class AnemoiEngine {
     // 低频随机事件：开场几秒后就来第一件，之后 25~85 秒一次
     this._evRng = stream(this.seed, 'events')
     this._eventTimer = range(this._evRng, 5, 14)
-    // 自动涟漪比「惊喜」勤得多：无人交互时，田里也一直有水纹自己散开
-    this._rippleTimer = range(this._evRng, 6, 16)
-    this._gust = 0
     // 换屏时云本来就换了一批，漂移从零起算（?seed= 复现的漂移也是干净的一条）
     this._cloudDrift = 0
     this._cloudWind = this.windSpeed
@@ -858,20 +875,12 @@ export class AnemoiEngine {
   /* ---------------- 低频随机事件 ---------------- */
 
   /**
-   * 每 25~85 秒掷一次：夜里可能是流星，其余时候可能是鸟群飞过，
-   * 风不小的时候也可能只是一阵风（`_gust` 指数衰减，约 2.5 秒收回去）。
+   * 每 25~85 秒掷一次：夜里可能是流星，其余时候可能是鸟群飞过。
+   * 掷空（不投任何东西）就只是一段安静的时间。
    * 事件只在 fps 的 step 上走，暂停时不会凭空发作。
    */
   private updateEvents(step: number) {
     if (step <= 0) return
-    this._gust *= Math.exp(-step / 2.4)
-
-    // 自动涟漪：田里自己起一圈。比「惊喜事件」勤很多，画面在没人动的时候也一直有动静
-    this._rippleTimer -= step
-    if (this._rippleTimer <= 0) {
-      this._rippleTimer = range(this._evRng, 8, 24)
-      this.entities.spawnAutoRipple()
-    }
 
     this._eventTimer -= step
     if (this._eventTimer > 0) return
@@ -881,14 +890,46 @@ export class AnemoiEngine {
     const roll = this._evRng()
     if (night && roll < 0.4) this.entities.spawnMeteor()
     else if (roll < 0.78) this.entities.spawnFlock()
-    else if (Math.abs(this.windSpeed) > 0.12) this._gust = 1
   }
 
   /* ---------------- 交互 ---------------- */
 
   setWindSpeed(v: number) {
-    this.windSpeed = v
+    // 滑杆的值永远是「基准」：自动风开着时只记下它，关掉自动风后再生效
+    this._windBase = v
+    if (!this._windAuto) this.windSpeed = v
     this._kick()
+  }
+
+  /**
+   * 自动风：风力与风向都随机，但幅度小、换向慢（见 updateWind）。
+   * 开着时滑杆只当基准存着，关掉的那一刻就回到人定的那个值。
+   */
+  setWindAuto(on: boolean) {
+    if (on === this._windAuto) return
+    this._windAuto = on
+    if (on) {
+      // 从当下这股风里接手：只抽新目标，风自己慢慢荡过去
+      this._windTarget = rollWindTarget(this._evRng)
+      this._windTimer = range(this._evRng, WIND_AUTO_MIN, WIND_AUTO_MAX)
+    } else {
+      this.windSpeed = this._windBase
+    }
+    this._kick()
+  }
+
+  /**
+   * 自动风：目标每 12~28 秒重掷一次，风用 τ≈4.5s 的指数缓动跟过去。
+   * 只在有 step（没暂停）时走，暂停时风就冻在当下。
+   */
+  private updateWind(step: number) {
+    if (!this._windAuto || step <= 0) return
+    this._windTimer -= step
+    if (this._windTimer <= 0) {
+      this._windTimer = range(this._evRng, WIND_AUTO_MIN, WIND_AUTO_MAX)
+      this._windTarget = rollWindTarget(this._evRng)
+    }
+    this.windSpeed += (this._windTarget - this.windSpeed) * (1 - Math.exp(-step / WIND_AUTO_TAU))
   }
 
   setWaveAmp(v: number) {
@@ -1363,14 +1404,13 @@ export class AnemoiEngine {
     if (this.paused && !this._dirty && this.lightingSettled()) return
 
     this.pointer.vx *= 0.88
-    // 阵风：风力的短时加成，草、风机、萤火会被一起推一把
-    const wind = this.windSpeed * (1 + this._gust * 0.55)
+    // 自动风：先推进风，再取这一帧的 wind（缓动出来的值直接喂给草、风机、云、烟）
+    this.updateWind(step)
+    const wind = this.windSpeed
     this.updateEvents(step)
 
-    // 云另算：先低通（云的惯性大，风变了要几秒才跟上），再积分位移。
-    // 阵风只给云加 15%，而且加在速度上——不会像以前那样把整片云拽走一屏。
-    const cloudTarget = this.windSpeed * (1 + this._gust * 0.15)
-    this._cloudWind += (cloudTarget - this._cloudWind) * (1 - Math.exp(-step / 4))
+    // 云另算：先低通（云的惯性大，风变了要几秒才跟上），再积分位移
+    this._cloudWind += (wind - this._cloudWind) * (1 - Math.exp(-step / 4))
     this._cloudDrift += step * cloudDriftRate(this._cloudWind)
     this.U.uCloudDrift.value = this._cloudDrift
     const p = this.palette

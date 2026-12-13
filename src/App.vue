@@ -31,6 +31,7 @@ onMounted(() => {
   eng.setHour(settings.value.hour)
   eng.setLightMode(settings.value.light)
   eng.setWindSpeed(settings.value.windSpeed)
+  eng.setWindAuto(settings.value.windAuto)
   eng.setWaveAmp(settings.value.waveAmp)
   eng.setDensity(settings.value.fontSize)
   eng.setPaused(settings.value.paused)
@@ -104,6 +105,10 @@ watch(
 watch(
   () => settings.value.windSpeed,
   (v) => engine?.setWindSpeed(v),
+)
+watch(
+  () => settings.value.windAuto,
+  (v) => engine?.setWindAuto(v),
 )
 watch(
   () => settings.value.waveAmp,

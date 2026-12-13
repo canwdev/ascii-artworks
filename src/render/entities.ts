@@ -159,8 +159,6 @@ export interface Entities {
   init(grid: Grid): void
   update(dt: number, ctx: EntityUpdateCtx): void
   addRipple(nx: number, ny: number, strength?: number, rings?: number): void
-  /** 田里自己起的一圈（无人交互时也有动静） */
-  spawnAutoRipple(): void
   spawnDisturbed(nx: number, ny: number, count: number, windSpeed: number): void
   /** 放一群鸟飞过（发动机的低频随机事件调它） */
   spawnFlock(): void
@@ -376,13 +374,6 @@ export function createEntities(): Entities {
     }
     // 槽位有限：多环会挤，直接丢最老的那一圈
     while (ripples.length > MAX_RIPPLES) ripples.shift()
-  }
-
-  /** 田里自己起的一圈：位置随机、比点击柔和，只铺 1~2 道波 */
-  function spawnAutoRipple() {
-    // 自发的涟漪同理：只从田里起，下限跟着田地上沿
-    const yLo = Math.min(fieldTop + 0.06, 0.9)
-    addRipple(range(Math.random, 0.08, 0.92), range(Math.random, yLo, 0.94), range(Math.random, 0.45, 0.8), int(Math.random, 1, 2))
   }
 
   function spawnDisturbed(nx: number, ny: number, count: number, windSpeed: number) {
@@ -1235,7 +1226,6 @@ export function createEntities(): Entities {
     init,
     update,
     addRipple,
-    spawnAutoRipple,
     spawnDisturbed,
     spawnFlock,
     spawnMeteor,

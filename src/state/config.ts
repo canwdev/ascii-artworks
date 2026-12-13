@@ -27,6 +27,7 @@ export interface Settings {
   light: LightSetting // auto（跟真实时间）| manual（滑块调时刻）| 五个固定挡位
   hour: number // 手动模式下的时刻（0..24 小数）
   windSpeed: number
+  windAuto: boolean // 自动风：风力 / 风向自己随机（幅度小、换向慢），开着时 windSpeed 只当基准
   waveAmp: number
   fontSize: number // 字符字号（px）：越大格子越少、画面越疏；面板里的「密度」滑杆是反着标度的
   lens: number // 镜头畸变：0 = 不变形，>0 凹（地平线 ∪）、<0 凸（地平线 ∩）
@@ -53,6 +54,7 @@ export const DEFAULT_SETTINGS: Settings = {
   light: 'auto',
   hour: 17.2,
   windSpeed: 0.5,
+  windAuto: true,
   waveAmp: 1.1,
   fontSize: 14,
   lens: 0,

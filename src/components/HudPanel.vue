@@ -48,6 +48,7 @@ const dirty = computed(() => ({
   light: differs('light'),
   hour: manual.value && differs('hour'),
   windSpeed: differs('windSpeed'),
+  windAuto: differs('windAuto'),
   waveAmp: differs('waveAmp'),
   fontSize: differs('fontSize'),
   lens: differs('lens'),
@@ -125,7 +126,15 @@ const ResetBtn = defineComponent({
 // 风力拉到 0 = 无风：草静止、风车停转、云不飘。标签也跟着变
 const calmWind = computed(() => Math.abs(settings.value.windSpeed) < 0.05)
 // 负值 = 向左吹（西风），正值 = 向右吹（东风）
-const windLabel = computed(() => (calmWind.value ? '无风' : settings.value.windSpeed < 0 ? '西风' : '东风'))
+// 自动风开着时滑杆只是基准量，眼前这股风是引擎自己在抽，所以标签直说「随机」
+const windLabel = computed(() => {
+  if (settings.value.windAuto) return '随机'
+  return calmWind.value ? '无风' : settings.value.windSpeed < 0 ? '西风' : '东风'
+})
+const windTitle = computed(() => {
+  if (settings.value.windAuto) return '自动风：风力与风向随机（柔和）。关掉它就交回给滑杆'
+  return calmWind.value ? '无风' : settings.value.windSpeed < 0 ? '向左吹' : '向右吹'
+})
 
 // 畸变滑块：左凸（地平线 ∩）右凹（地平线 ∪），中间是平的
 const lensLabel = computed(() =>
@@ -147,7 +156,7 @@ function formatDpr(v: number): string {
   return Number.isInteger(v) ? v.toFixed(1) : String(v)
 }
 
-// 「自动」四舍五入到两位小数显示（实际值本身已经吸附到 0.02 的整数倍，见 render/budget.ts）
+// 「自动」两位小数显示（实际值本身就只保留两位，见 render/budget.ts）
 const dprLabels = computed(() =>
   DPR_OPTIONS.map((v) => (v > 0 ? formatDpr(v) : `自动（${autoDpr.value.toFixed(2)}）`)),
 )
@@ -323,14 +332,29 @@ onMounted(() => {
 
     <div class="sep"></div>
 
+    <div class="row">
+      <button
+        class="row-toggle"
+        type="button"
+        role="switch"
+        :aria-checked="settings.windAuto"
+        @click="settings.windAuto = !settings.windAuto"
+      >
+        <span>自动风</span>
+        <span class="switch" :class="{ on: settings.windAuto }" aria-hidden="true"><i></i></span>
+      </button>
+      <ResetBtn :show="dirty.windAuto" label="自动风" @reset="resetKey('windAuto')" />
+    </div>
+
     <label class="slider">
-      <span :title="calmWind ? '无风' : settings.windSpeed < 0 ? '向左吹' : '向右吹'">{{ windLabel }}</span>
+      <span :title="windTitle">{{ windLabel }}</span>
       <input
         v-model.number="settings.windSpeed"
         type="range"
         min="-2.8"
         max="2.8"
         step="0.1"
+        :disabled="settings.windAuto"
         aria-label="风力（负值向左）"
       />
       <ResetBtn :show="dirty.windSpeed" label="风力" @reset="resetKey('windSpeed')" />
