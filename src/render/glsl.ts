@@ -153,11 +153,20 @@ vec3 skyBase(float ny) {
 }
 // 地平线辉光：一条加性的柔光带，模仿参考图里太阳/月亮压在地平线上的雾光
 // （只作用在地平线以上的天空，免得把近处的麦田冲成白雾）
-vec3 skyGrad(float ny) {
+//
+// 横向按天体的真实位置收口：辉光最亮的地方在太阳 / 月亮正下方，
+// 而不是横贯整屏的一条中线亮带（那样无论天体在哪，地平线看起来都一样亮）。
+vec3 skyGrad(vec2 nv) {
+  float ny = nv.y;
   vec3 base = skyBase(ny);
   float d = (ny - uGlowY) / 0.085;
   float mask = 1.0 - smoothstep(uGlowY - 0.02, uGlowY + 0.05, ny);
-  base += uHorizonGlow * uGlowStrength * exp(-d * d) * mask;
+  float horiz = 1.0;
+  if (uCelestial.z > 0.001) {
+    float hx = (nv.x - uCelestial.x) * (uAspect / ASPECT_REF);
+    horiz = mix(0.35, 1.0, exp(-hx * hx / 0.1));
+  }
+  base += uHorizonGlow * uGlowStrength * exp(-d * d) * mask * horiz;
   return base;
 }
 // 天体周围的一圈柔光：亮的是天体那一侧的田和天（强度为 0 时完全跳过）

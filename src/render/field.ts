@@ -163,7 +163,7 @@ void main() {
   float alpha = mix(0.96, 0.62, lit);
   // 涟漪经过时让墨色稍稍更实，避免近处被抖动的明暗吃掉光
   alpha = mix(alpha, 0.96, rippleLight * 0.5);
-  vec3 rgb = mix(celestialGlowAt(skyGrad(vNy), vec2(vNx, vNy)), ink, alpha);
+  vec3 rgb = mix(celestialGlowAt(skyGrad(vec2(vNx, vNy)), vec2(vNx, vNy)), ink, alpha);
 
   gl_FragColor = vec4(rgb, idx / 255.0);
 }`

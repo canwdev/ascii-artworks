@@ -2,6 +2,7 @@
 // 旧版（v1）是分散的 seasonKey / lightKey 字段，这里做一次性迁移。
 
 import { useStorage } from '@vueuse/core'
+import { HOUSE_X, TURBINE_X } from '../render/framing'
 import type { LightKey, SeasonKey } from './palette'
 
 const STORAGE_KEY = 'anemoi.config.v2'
@@ -27,15 +28,18 @@ export interface Settings {
   hour: number // 手动模式下的时刻（0..24 小数）
   windSpeed: number
   waveAmp: number
-  fontSize: number
+  fontSize: number // 字符字号（px）：越大格子越少、画面越疏；面板里的「密度」滑杆是反着标度的
   lens: number // 镜头畸变：0 = 不变形，>0 凹（地平线 ∪）、<0 凸（地平线 ∩）
   paused: boolean
   hudEnabled: boolean // 是否启用控制面板：关掉 = 面板和贴边齿轮都不存在（WE 属性「启用控制面板」）
   hidden: boolean // 面板当前是否收起成贴边齿轮；网页与 WE 默认都先显示齿轮
   showTurbine: boolean
-  turbineX: number // 风机横向位置：0 = 最左，1 = 最右；默认在黄金分割线 0.618
+  turbineSpin: boolean // 风车转不转：点一下风车就切，跟着 settings 持久化
+  turbineX: number // 风机横向位置：0 = 最左，1 = 最右；默认偏右（0.8）
   showHouse: boolean
-  houseX: number // 木屋横向位置：0 = 最左，1 = 最右；默认在小黄金分割 0.236（左）
+  houseX: number // 木屋横向位置：0 = 最左，1 = 最右；默认偏左（0.17）
+  showSmoke: boolean // 烟囱冒不冒烟：点一下烟囱就切，跟着 settings 持久化
+  houseLights: boolean // 木屋的灯：关掉 = 夜里也不亮。点一下房子切，跟着 settings 持久化
   horizon: number // 地平线纵向位置：0 = 贴顶（全是田地），1 = 贴底（全是天空）；默认黄金分割 0.382
   celestial: CelestialMode // auto | sun | moon | off
   fpsCap: number // 0 = 跟随刷新率；其余会吸附到刷新率的整数分之一，节奏才均匀。默认 30：壁纸常年挂在后台，没必要跑满刷新率
@@ -56,9 +60,12 @@ export const DEFAULT_SETTINGS: Settings = {
   hudEnabled: true,
   hidden: true,
   showTurbine: true,
-  turbineX: 0.618,
+  turbineSpin: true,
+  turbineX: TURBINE_X,
   showHouse: true,
-  houseX: 0.236,
+  houseX: HOUSE_X,
+  showSmoke: true,
+  houseLights: true,
   horizon: 0.382,
   celestial: 'auto',
   fpsCap: 30,

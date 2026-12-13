@@ -38,6 +38,21 @@ onMounted(() => {
   eng.setTurbineX(settings.value.turbineX)
   eng.setShowHouse(settings.value.showHouse)
   eng.setHouseX(settings.value.houseX)
+  eng.setShowSmoke(settings.value.showSmoke)
+  // 点烟囱 = 切冒烟开关（写回 settings，useStorage 自动持久化）
+  eng.onChimneyClick = () => {
+    settings.value.showSmoke = !settings.value.showSmoke
+  }
+  eng.setTurbineSpin(settings.value.turbineSpin)
+  eng.setHouseLights(settings.value.houseLights)
+  // 点房子 = 开 / 关灯（同样写回 settings，自动持久化）
+  eng.onHouseClick = () => {
+    settings.value.houseLights = !settings.value.houseLights
+  }
+  // 点风车 = 切转 / 停（同样写回 settings，自动持久化）
+  eng.onTurbineClick = () => {
+    settings.value.turbineSpin = !settings.value.turbineSpin
+  }
   eng.setHorizon(settings.value.horizon)
   eng.setCelestial(settings.value.celestial)
   eng.setLens(settings.value.lens)
@@ -111,12 +126,24 @@ watch(
   (v) => engine?.setTurbineX(v),
 )
 watch(
+  () => settings.value.turbineSpin,
+  (v) => engine?.setTurbineSpin(v),
+)
+watch(
+  () => settings.value.houseLights,
+  (v) => engine?.setHouseLights(v),
+)
+watch(
   () => settings.value.showHouse,
   (v) => engine?.setShowHouse(v),
 )
 watch(
   () => settings.value.houseX,
   (v) => engine?.setHouseX(v),
+)
+watch(
+  () => settings.value.showSmoke,
+  (v) => engine?.setShowSmoke(v),
 )
 watch(
   () => settings.value.horizon,

@@ -31,11 +31,12 @@ import {
 } from '../state/palette'
 import type { Palette, RGB, Season, SeasonKey } from '../state/palette'
 import { clockHour } from '../state/auto'
-import { GOLDEN, GOLDEN_MINOR, GOLDEN_TINY } from './framing'
+import { GOLDEN_MINOR, HOUSE_X, TURBINE_X } from './framing'
 import { TAU, chance, int, randomSeed, range, resolveSeed, stream } from './random'
 import type { Rng } from './random'
 import type { CelestialMode, LightSetting } from '../state/config'
-import type { GlyphIndex, Grid, RenderCtx } from './types'
+import { MAX_GLOW_SOURCES } from './types'
+import type { GlowField, GlyphIndex, Grid, HitBox, RenderCtx, SmokePlume } from './types'
 
 declare global {
   interface Window {
@@ -162,6 +163,29 @@ export class AnemoiEngine {
   cellRT!: THREE.WebGLRenderTarget
 
   entities: Entities
+  /** 烟囱的烟柱：几何由 entities 每帧写，颜色 / 透明度也在里面定；合成层按像素画 */
+  /** 点击热区（归一化），分别由 collectHouse / collectTurbine 每帧写入 */
+  chimney: HitBox = { x: 0, y: 0, w: 0, h: 0 }
+  turbineHit: HitBox = { x: 0, y: 0, w: 0, h: 0 }
+  houseHit: HitBox = { x: 0, y: 0, w: 0, h: 0 }
+  /** 木屋的灯源：由 collectHouse 每帧写入，合成层按像素出光晕 */
+  glow: GlowField = {
+    sources: Array.from({ length: MAX_GLOW_SOURCES }, () => ({ x: 0, y: 0, r: 1 })),
+    count: 0,
+    amount: 0,
+    color: [255, 230, 190],
+  }
+  smoke: SmokePlume = {
+    x: 0.5,
+    y: 0.5,
+    len: 0,
+    drift: 0,
+    width: 0.01,
+    density: 0,
+    bend: 2,
+    turb: 0,
+    color: [200, 200, 200],
+  }
 
   seasonKey: SeasonKey
   lightMode: LightSetting
@@ -173,9 +197,18 @@ export class AnemoiEngine {
   fontSize: number
   paused: boolean
   showTurbine: boolean
-  turbineX: number // 风机横向位置：0 = 最左，1 = 最右（默认是黄金分割线）
+  turbineX: number // 风机横向位置：0 = 最左，1 = 最右（默认偏右 0.8）
   showHouse: boolean
-  houseX: number // 木屋横向位置：0 = 最左，1 = 最右（默认在小黄金分割）
+  houseX: number // 木屋横向位置：0 = 最左，1 = 最右（默认偏左 0.17）
+  showSmoke: boolean
+  turbineSpin: boolean
+  houseLights: boolean
+  /** 点烟囱时回调（App 用它翻转 settings.showSmoke，设置本身放在 Vue 侧持久化） */
+  onChimneyClick: (() => void) | null = null
+  /** 点风车时回调（同上，翻转 settings.turbineSpin） */
+  onTurbineClick: (() => void) | null = null
+  /** 点房子时回调（同上，翻转 settings.houseLights） */
+  onHouseClick: (() => void) | null = null
   horizon: number // 地平线纵向位置：0 = 贴顶，1 = 贴底（默认是黄金分割线）
   hour: number // 实际渲染用的时刻：切挡位时会自己滑过去
   time: number
@@ -259,9 +292,12 @@ export class AnemoiEngine {
     this.fontSize = 14
     this.paused = false
     this.showTurbine = true
-    this.turbineX = GOLDEN
+    this.turbineX = TURBINE_X
     this.showHouse = true
-    this.houseX = GOLDEN_TINY
+    this.houseX = HOUSE_X
+    this.showSmoke = true
+    this.turbineSpin = true
+    this.houseLights = true
     this.horizon = GOLDEN_MINOR
     this.celestial = 'auto'
     this.hour = clockHour()
@@ -611,6 +647,16 @@ export class AnemoiEngine {
     const scan = p.lightBoost > 0.45 ? 0.97 : p.lightBoost > 0 ? 0.95 : 0.86
     this.ascii.uniforms.uScan.value = scan
 
+    // 光照滤镜：暗部往天光偏、亮部往直射光偏。
+    // 色温就直接取自当前调色板——太阳高度、季节、天气一变，滤镜自己跟着变。
+    // 两个颜色先按亮度归一化（平均值 ≈ 1），乘上去只染色、不改整体明度。
+    const shadowTint = colorTint(mixColor(p.skyMid, p.skyHorizon, 0.55))
+    const lightTint = colorTint(mixColor(p.celestialGlow, p.wheatLight, 0.4))
+    this.ascii.uniforms.uGradeShadow.value.setRGB(shadowTint[0], shadowTint[1], shadowTint[2])
+    this.ascii.uniforms.uGradeLight.value.setRGB(lightTint[0], lightTint[1], lightTint[2])
+    // 正午（lightBoost 接近 1）几乎不染色；黄昏 / 黎明 / 夜里最明显
+    this.ascii.uniforms.uGradeAmt.value = 0.1 + 0.22 * (1 - clamp(Math.abs(p.lightBoost), 0, 1))
+
     // 暗角跟着时刻走：星夜把四角压暗、范围也更宽，白天只留一点呼吸感，
     // 黄昏 / 黎明用同一个 dayT 连续过渡，不会硬切
     const nightT = 1 - p.dayT
@@ -834,7 +880,7 @@ export class AnemoiEngine {
 
   /** 风机横向位置（0..1）：“要不要画”由 setShowTurbine 控制，这里只管摆在哪 */
   setTurbineX(x: number) {
-    this.turbineX = Number.isFinite(x) ? clamp(x, 0, 1) : GOLDEN
+    this.turbineX = Number.isFinite(x) ? clamp(x, 0, 1) : TURBINE_X
     this._dirty = true
   }
 
@@ -843,9 +889,27 @@ export class AnemoiEngine {
     this._dirty = true
   }
 
+  /** 木屋的灯开不开：点房子就是切这个开关（关掉后夜里玻璃也是冷的） */
+  setHouseLights(on: boolean) {
+    this.houseLights = !!on
+    this._dirty = true
+  }
+
+  /** 风车转不转：点风车就是切这个开关（停转时叶片冻在当下角度） */
+  setTurbineSpin(on: boolean) {
+    this.turbineSpin = !!on
+    this._dirty = true
+  }
+
+  /** 烟囱冒不冒烟：点烟囱就是切这个开关 */
+  setShowSmoke(on: boolean) {
+    this.showSmoke = !!on
+    this._dirty = true
+  }
+
   /** 木屋横向位置（0..1）：“要不要画”由 setShowHouse 控制，这里只管摆在哪 */
   setHouseX(x: number) {
-    this.houseX = Number.isFinite(x) ? clamp(x, 0, 1) : GOLDEN_TINY
+    this.houseX = Number.isFinite(x) ? clamp(x, 0, 1) : HOUSE_X
     this._dirty = true
   }
 
@@ -894,11 +958,36 @@ export class AnemoiEngine {
     this.pointer.y = ny
     this.pointer.active = true
     this._dirty = true
+    // 悬在烟囱上给个手型：不然没人知道这里能点
+    this.canvas.style.cursor =
+      this.hitChimney(nx, ny) || this.hitTurbine(nx, ny) || this.hitHouse(nx, ny) ? 'pointer' : ''
   }
 
   pointerLeave() {
     this.pointer.active = false
+    this.canvas.style.cursor = ''
     this._dirty = true
+  }
+
+  /** 在某个热区里；热区本身已经带了几格的宽容边 */
+  private inBox(box: HitBox, nx: number, ny: number): boolean {
+    if (box.w <= 0 || box.h <= 0) return false
+    return nx >= box.x && nx <= box.x + box.w && ny >= box.y && ny <= box.y + box.h
+  }
+
+  /** 点在烟囱上（高密度下烟囱只有几个像素，热区自带宽容边） */
+  hitChimney(nx: number, ny: number): boolean {
+    return this.showHouse && this.inBox(this.chimney, nx, ny)
+  }
+
+  /** 点在风车上（轮毂周围一圈） */
+  hitTurbine(nx: number, ny: number): boolean {
+    return this.showTurbine && this.inBox(this.turbineHit, nx, ny)
+  }
+
+  /** 点在房子上（窗 + 门那片墙：点它开关灯） */
+  hitHouse(nx: number, ny: number): boolean {
+    return this.showHouse && this.inBox(this.houseHit, nx, ny)
   }
 
   pointerDown(nx: number, ny: number) {
@@ -906,6 +995,19 @@ export class AnemoiEngine {
     this.pointer.y = ny
     this.pointer.active = true
     this._dirty = true
+    // 点烟囱 / 风车只切开关，不溅涟漪：那一下是「操作」，不是「跟画面互动」
+    if (this.hitChimney(nx, ny)) {
+      this.onChimneyClick?.()
+      return
+    }
+    if (this.hitTurbine(nx, ny)) {
+      this.onTurbineClick?.()
+      return
+    }
+    if (this.hitHouse(nx, ny)) {
+      this.onHouseClick?.()
+      return
+    }
     // 一次点击就是一串波：环数、速度、亮度、水纹形态都在这里随机（1.1 是基准强度）
     this.entities.addRipple(nx, ny, 1.1)
     // 溅起的草粒也随机：4~10 颗，不再是固定 8 颗
@@ -1072,6 +1174,7 @@ export class AnemoiEngine {
       windSpeed: wind,
       palette: p,
       season: this.season,
+      turbineSpin: this.turbineSpin,
     })
 
     this.U.uTime.value = this.time
@@ -1125,6 +1228,13 @@ export class AnemoiEngine {
       w: this.cssW,
       h: this.cssH,
       strokeBase: this.atlas.strokeBase,
+      smoke: this.smoke,
+      chimney: this.chimney,
+      turbine: this.turbineHit,
+      house: this.houseHit,
+      showSmoke: this.showSmoke,
+      houseLights: this.houseLights,
+      glow: this.glow,
     }
 
     this.backList.length = 0
@@ -1134,7 +1244,14 @@ export class AnemoiEngine {
     this.entities.collectFront(ctx, this.frontList)
     // 木屋必须在所有图层前面（用户指定）：麦田、星鸟、天气都压不住它。
     // 同一层里后入列的画在上层，所以放在 collectFront 之后。
+    this.smoke.density = 0
+    // 木屋不画 / 关了烟时烟柱也一起收掉（烟囱没了，烟不能自己飘着）
+    this.smoke.len = 0
+    // 木屋不画时也没有灯，柔光要一起熄掉
+    this.glow.count = 0
+    this.glow.amount = 0
     if (this.showHouse) this.entities.collectHouse(ctx, this.frontList)
+    this.applySmokeUniforms()
 
     this.turbine.upload(this.backList)
     this.sprites.upload(this.frontList)
@@ -1151,6 +1268,42 @@ export class AnemoiEngine {
     r.setRenderTarget(null)
     r.render(this.ascii.scene, this.ascii.camera)
   }
+
+  /** 把烟柱几何推给合成层。噪声域的相位跟着时间缓慢推进，烟才是往上翻的 */
+  private applySmokeUniforms() {
+    const u = this.ascii.uniforms
+    const s = this.smoke
+    u.uSmokeBase.value.set(s.x, s.y)
+    u.uSmokeLen.value = s.len
+    u.uSmokeDrift.value = s.drift
+    u.uSmokeWidth.value = s.width
+    u.uSmokeDensity.value = s.density
+    u.uSmokeColor.value.setRGB(s.color[0] / 255, s.color[1] / 255, s.color[2] / 255)
+    u.uSmokeBend.value = s.bend
+    u.uSmokeTurb.value = s.turb
+    // 和风速一起走：风越大，噪声翻得越快（0.5 风速约每秒 0.13，大风翻倍）
+    u.uSmokePhase.value = this.time * (0.05 + 0.16 * Math.min(Math.abs(this.windSpeed), 1.6))
+
+    // 木屋的灯：一层一盏推到合成层；灯关了就 amount = 0，整段在着色器里直接短路
+    const g = this.glow
+    u.uGlowCount.value = g.count
+    u.uGlowAmt.value = g.amount
+    u.uGlowColor.value.setRGB(g.color[0] / 255, g.color[1] / 255, g.color[2] / 255)
+    for (let i = 0; i < g.count; i++) {
+      const s2 = g.sources[i]
+      u.uGlowSrc.value[i].set(s2.x, s2.y, s2.r)
+    }
+  }
+}
+
+/**
+ * 把一个颜色变成「染色乘数」：除以它自己的亮度，于是乘上去平均仍是 1，
+ * 只改色相与冷暖，不动整体明度（否则光照滤镜会顺手把画面提亮 / 压黑）。
+ */
+function colorTint(c: RGB): RGB {
+  const lum = (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255
+  if (lum < 0.02) return [1, 1, 1]
+  return [c[0] / 255 / lum, c[1] / 255 / lum, c[2] / 255 / lum]
 }
 
 // 面板的深底色：主题色按 k 混进来（k 越大越像天色），a 是不透明度

@@ -5,9 +5,10 @@
 // 随机全部走种子化 RNG（random.ts）：同一种子 resize 不会让星点重排，
 // 小屏变大屏只是末尾多出几颗；?seed= 可以复现同一屏。
 
-import { mixColor, gradientAt, clamp, smoothstep01 } from '../state/palette'
+import { mixColor, gradientAt, clamp, smoothstep01, lerp } from '../state/palette'
 import type { RGB, WeatherType } from '../state/palette'
 import type { CelestialMode } from '../state/config'
+import { MAX_GLOW_SOURCES } from './types'
 import type { EntityUpdateCtx, Grid, RenderCtx } from './types'
 import { GOLDEN_MINOR, GOLDEN_TINY } from './framing'
 import { TAU, chance, int, range, stream } from './random'
@@ -427,7 +428,8 @@ export function createEntities(): Entities {
   }
 
   function update(dt: number, ctx: EntityUpdateCtx) {
-    turbineAngle += dt * ctx.windSpeed * ctx.palette.windMul * 2.1
+    // 停转 = 不推进角度（叶片冻在当下位置，不是跳回 0）
+    if (ctx.turbineSpin) turbineAngle += dt * ctx.windSpeed * ctx.palette.windMul * 2.1
 
     for (let i = ripples.length - 1; i >= 0; i--) {
       const rp = ripples[i]
@@ -559,7 +561,7 @@ export function createEntities(): Entities {
   // 木屋：一次 2D 推演，把这座房子摊成每格一个实例。
   // 它排在 collectFront 之后（见 engine.render），所以压在麦田、天气、星鸟之上。
   // 参考图 BG702_28 / BG702_30：陡坡屋顶 + 宽外檐、右脊一座石烟囱、
-  // 左中三联落地窗、右侧圆窗木门 + 门边挂灯、前面一圈木平台与三级台阶。
+  // 左中三联落地窗、右侧圆窗木门 + 门边挂灯、前面一圈木平台，平台直接平接地面（无台阶）。
   // 冬夏不是两张图：冬天屋顶多一道雪、墙脚多一层雪堆，几何是同一套。
   function collectHouse(ctx: RenderCtx, out: number[]) {
     const { grid, cellW, cellH, w, h, palette, stops, stopY, atlasIndex } = ctx
@@ -573,18 +575,35 @@ export function createEntities(): Entities {
       return s - Math.floor(s)
     }
 
+    // 打光：房子跟麦田、风机共用同一个光位。太阳低（黄昏 / 清晨）时木头被染暖，
+    // 离天体在屏幕上越近的一格越亮——光位是屏幕上真实的那个点，
+    // 不是「画布中线切左右」：天体偏左就左边亮，偏右就右边亮，居中就是正面光。
+    const arc = celestialArc(ctx.celestial, palette.isDay, ctx.hour, horizonRow / rows)
+    const dayT = palette.dayT
+    const sunUp = arc.visible ? clamp(arc.height, 0, 1) : 0
+    // 天体在屏幕上的真实位置（设备无关：CSS 像素）
+    const sunPx = arc.visible ? arc.x * w : -w
+    const sunPy = arc.visible ? arc.y * h : -h
+    // 夜里月光弱一档；关掉天体则完全没有方向光
+    const dirK = (arc.visible ? 1 : 0) * (0.4 + 0.6 * dayT) * (0.35 + 0.65 * sunUp)
+    const sunWarm = mixColor(palette.celestialGlow, palette.wheatLight, 0.45)
+    // 越接近地平线（sunUp 小）越暖；这点暖色到了夜里被 night 项盖掉
+    const sunK = 0.32 * dayT * (1 - smoothstep01(clamp((sunUp - 0.35) / 0.55, 0, 1)))
+
     // 木色不另开调色板字段：以暖木色为底，夜里往天空色里压（月光下的木头偏蓝），
     // 白天从穗色借一点暖——五个光位共用一套推导，不用各写一份。
-    const woodHi = mixColor([208, 164, 112], palette.wheatCrest, 0.18)
-    const woodMid = mixColor([156, 110, 66], palette.skyMid, 0.12 + 0.42 * night)
-    const woodDark = mixColor([100, 70, 44], palette.skyMid, 0.1 + 0.44 * night)
+    const woodHi = mixColor(mixColor([208, 164, 112], palette.wheatCrest, 0.18), sunWarm, sunK)
+    const woodMid = mixColor(mixColor([156, 110, 66], palette.skyMid, 0.12 + 0.42 * night), sunWarm, sunK * 0.7)
+    const woodDark = mixColor(mixColor([100, 70, 44], palette.skyMid, 0.1 + 0.44 * night), sunWarm, sunK * 0.4)
     const doorInk = mixColor([206, 154, 90], palette.skyHorizon, 0.08 + 0.4 * night)
     const stoneInk = mixColor([184, 180, 176], palette.skyMid, 0.16 + 0.34 * night)
     const snowInk = mixColor([252, 253, 255], palette.skyHorizon, 0.14)
     const glassCold = mixColor([118, 152, 166], palette.skyMid, 0.22 + 0.28 * night)
     const warm = mixColor([255, 206, 136], palette.celestialGlow, 0.32)
-    // 天黑到什么程度该点灯：黄昏跟着 dayT 连续亮起来，不是开关
-    const lit = 1 - smoothstep01(clamp((palette.dayT - 0.1) / 0.42, 0, 1))
+    // 天黑到什么程度该点灯：黄昏跟着 dayT 连续亮起来，不是开关。
+    // 关了灯（设置里的 houseLights）= 玻璃一直是冷的，房子周围也不出辉光
+    const dusk = 1 - smoothstep01(clamp((palette.dayT - 0.1) / 0.42, 0, 1))
+    const lit = ctx.houseLights ? dusk : 0
     const glass = mixColor(glassCold, warm, 0.82 * lit)
     const smokeInk = mixColor(palette.cloudColor, stoneInk, 0.4 + 0.2 * night)
 
@@ -610,7 +629,8 @@ export function createEntities(): Entities {
     const wallTopUp = eaveUp - 0.02 * H
     const wallBaseUp = 0.09 * H
     const deckTopUp = 0.145 * H
-    const deckLowUp = 0.06 * H
+    // 平台底边就是地面：门口到麦田之间是平的，不伸台阶到田里
+    const deckLowUp = 0
     const railUp = 0.3 * H
     const winLx = 0.14 * W
     const winRx = 0.58 * W
@@ -639,6 +659,40 @@ export function createEntities(): Entities {
     const colA = Math.max(0, Math.floor(left / cellW) - 1)
     const colB = Math.min(cols - 1, Math.ceil((left + W) / cellW) + 1)
 
+    // 底部渐隐：越接近田面，笔画越碎、颜色越往麦色里压。
+    // 房子是一点点没进麦子里，而不是拿一条硬边切在田上
+    //（木屋画在麦田之后，不画的格子直接透出后面的麦子）。
+    // 渐隐区高约两格半，曲线略偏一点点：只在最后一段慢慢没，别把整面墙都吃掉。
+    const sinkTop = cellH * (tiny ? 1.8 : 2.6) // 高于这里 = 完全实体
+    const sinkBottom = -cellH * 1.2 // 低于这里 = 完全交给麦田
+    const sinkInk = mixColor(palette.wheatShadow, palette.skyHorizon, 0.3)
+
+    // 抖动的根：静态噪点 + 一组缓慢起伏的噪点。
+    // 后者每秒换 ~2 次并做平滑插值，所以格子是在阈值附近来回渡，
+    // 像麦子一阵阵漫上来、不是 60fps 的电视雪花。
+    const jPhase = ctx.time * 2.2
+    const ji = Math.floor(jPhase)
+    const jf = smoothstep01(jPhase - ji)
+    const grainAt = (col: number, row: number, seed: number) =>
+      hash2(col * 0.37 + seed * 13.7, row * 1.31 + seed * 7.3)
+    const grain = (col: number, row: number) => {
+      const still = hash2(col * 0.37, row * 1.31)
+      const moving = grainAt(col, row, ji) * (1 - jf) + grainAt(col, row, ji + 1) * jf
+      return still * 0.55 + moving * 0.45
+    }
+    const emit = (col: number, row: number, gid: number, color: RGB, glow: number) => {
+      const upRow = groundY - (row + 0.5) * cellH
+      const solid = clamp((upRow - sinkBottom) / (sinkTop - sinkBottom), 0, 1)
+      const cut = Math.pow(1 - solid, 1.45)
+      if (cut > 0) {
+        // 越靠下越容易被抖没；抖动让渐隐边界一直在轻轻晃动
+        if (grain(col, row) < cut) return
+        push(out, col, row, gid, mixColor(color, sinkInk, cut * 0.55), glow * (1 - cut))
+        return
+      }
+      push(out, col, row, gid, color, glow)
+    }
+
     for (let row = cropTop; row <= cropBottom; row++) {
       const up = groundY - (row + 0.5) * cellH
       if (up < -cellH * 1.4 || up > chimTopUp + cellH) continue
@@ -646,25 +700,24 @@ export function createEntities(): Entities {
         const lx = (col + 0.5) * cellW - left
         if (lx < -cellW || lx > W + cellW) continue
         const hh = hash2(col * 1.7, row * 0.9)
-        const tint = 0.97 + hh * 0.06
+        // 方向光：按「这一格离天体多远」连续衰减（不是按画布中线分左右）。
+        // 竖向压扁一点：太阳大多在天上，屋顶比墙脚亮一档才像顶光。
+        // tint 本来就是颜色乘数，打光直接揉进来，不用改每一处 push
+        const cellPxX = (col + 0.5) * cellW
+        const cellPxY = (row + 0.5) * cellH
+        const dSun = Math.hypot((cellPxX - sunPx) / (0.62 * w), ((cellPxY - sunPy) / (0.95 * h)) * 0.85)
+        const prox = clamp(1 - dSun, 0, 1) // 1 = 贴着天体，0 = 离得很远
+        const sideLit = 1 + (prox - 0.5) * 0.5 * dirK
+        const tint = (0.97 + hh * 0.06) * sideLit
 
-        // 冬：墙脚雪堆。先判，压住台阶与平台下缘（参考图里雪把台阶埋了大半）
+        // 冬：墙脚雪堆。先判，压住平台下缘（参考图里雪把房子底边埋了一半）
         if (isWinter) {
           const mound = H * (0.02 + 0.07 * hash2(Math.floor(col / 2) + 3, 9.7))
           if (up < mound) {
             const g = up > mound - cellH * 0.9 ? (hh > 0.45 ? '█' : '▓') : '░'
-            push(out, col, row, GI(g), scale(mixColor(snowInk, palette.skyHorizon, 0.14 * (1 - up / mound)), tint), 0)
+            emit(col, row, GI(g), scale(mixColor(snowInk, palette.skyHorizon, 0.14 * (1 - up / mound)), tint), 0)
             continue
           }
-        }
-
-        // 台阶：正对大门，三级（最下面一级压在地上，被麦子半掩着）。
-        // 屋子小到只有几格时这块根本没有信息量，直接交给下面一行平台。
-        if (!tiny && lx >= 0.6 * W && lx <= 0.8 * W && up < deckLowUp && up > -cellH * 1.7) {
-          const edge = Math.min(lx - 0.6 * W, 0.8 * W - lx) < cellW * 0.6
-          const tread = up > -cellH * 0.2
-          push(out, col, row, GI(edge ? '▓' : '█'), scale(edge ? woodDark : tread ? woodHi : woodMid, tint), 0)
-          continue
         }
 
         // 栏杆：上横杆 + 等距立柱（中间留空，麦田从缝里透过来）
@@ -672,7 +725,7 @@ export function createEntities(): Entities {
           const nearTop = railUp - up < cellH * 0.75
           const post = ((lx / (cellW * 2.4)) % 1) < 0.35
           if (nearTop || post) {
-            push(out, col, row, GI(nearTop ? '█' : '▓'), scale(nearTop ? woodHi : woodDark, tint), 0)
+            emit(col, row, GI(nearTop ? '█' : '▓'), scale(nearTop ? woodHi : woodDark, tint), 0)
             continue
           }
         }
@@ -680,13 +733,13 @@ export function createEntities(): Entities {
         // 平台：前沿一条亮边，下面是深一档的裙板
         if (up >= deckLowUp && up < deckTopUp && lx > 0.04 * W && lx < 0.96 * W) {
           const front = deckTopUp - up < cellH * 0.8
-          push(out, col, row, GI(front ? '█' : '▓'), scale(front ? woodHi : woodMid, tint), 0)
+          emit(col, row, GI(front ? '█' : '▓'), scale(front ? woodHi : woodMid, tint), 0)
           continue
         }
 
         // 门灯：门右上方一点暖光，夜里才亮
         if (!tiny && lit > 0.15 && Math.abs(lx - 0.805 * W) < cellW * 0.9 && up > 0.44 * H && up < 0.51 * H) {
-          push(out, col, row, GI('+'), scale(mixColor(woodHi, warm, lit), 1 + lit * 0.4), lit)
+          emit(col, row, GI('+'), scale(mixColor(woodHi, warm, lit), 1 + lit * 0.4), lit)
           continue
         }
 
@@ -697,15 +750,15 @@ export function createEntities(): Entities {
           const round =
             !tiny && Math.hypot(lx - 0.7 * W, up - 0.44 * H) < Math.max(cellW * 0.8, 0.02 * W)
           if (round) {
-            push(out, col, row, GI('o'), scale(mixColor(glassCold, warm, 0.9 * lit), 1), lit)
+            emit(col, row, GI('o'), scale(mixColor(glassCold, warm, 0.9 * lit), 1), lit)
           } else if (side || top) {
-            push(out, col, row, GI('█'), scale(woodDark, tint), 0)
+            emit(col, row, GI('█'), scale(woodDark, tint), 0)
           } else if (tiny) {
             // 小尺度只剩“一扇暖色的门”：白天是深木色，夜里跟着窗一起亮
-            push(out, col, row, GI('█'), scale(mixColor(doorInk, warm, 0.75 * lit), tint), lit * 0.8)
+            emit(col, row, GI('█'), scale(mixColor(doorInk, warm, 0.75 * lit), tint), lit * 0.8)
           } else {
             const seam = ((lx / (cellW * 1.6)) % 1) < 0.3
-            push(out, col, row, GI(seam ? '▓' : '█'), scale(seam ? woodMid : doorInk, tint), 0)
+            emit(col, row, GI(seam ? '▓' : '█'), scale(seam ? woodMid : doorInk, tint), 0)
           }
           continue
         }
@@ -724,15 +777,15 @@ export function createEntities(): Entities {
             panePos > 0.2 &&
             panePos < 2.8
           if (side || edgeY) {
-            push(out, col, row, GI('█'), scale(woodHi, tint), 0)
+            emit(col, row, GI('█'), scale(woodHi, tint), 0)
           } else if (mullion) {
-            push(out, col, row, GI('█'), scale(woodHi, tint), 0)
+            emit(col, row, GI('█'), scale(woodHi, tint), 0)
           } else {
             // 一块实心玻璃：上半用轻阴沉天光反光，下半用全块；夜里整片换成暖光
             const reflect = up > (winLowUp + winTopUp) / 2 + (hh - 0.5) * cellH * 2.2
             const gch = reflect ? '▒' : '█'
             const gcol = reflect ? mixColor(glass, palette.skyHorizon, 0.55 * (1 - lit)) : glass
-            push(out, col, row, GI(gch), scale(gcol, tint), lit * 0.8)
+            emit(col, row, GI(gch), scale(gcol, tint), lit * 0.8)
           }
           continue
         }
@@ -741,13 +794,13 @@ export function createEntities(): Entities {
         if (lx >= wallLx && lx <= wallRx && up >= wallBaseUp && up <= wallTopUp) {
           const corner = !tiny && (lx - wallLx < cellW * 0.8 || wallRx - lx < cellW * 0.8)
           if (corner) {
-            push(out, col, row, GI('▓'), scale(woodDark, tint), 0)
+            emit(col, row, GI('▓'), scale(woodDark, tint), 0)
             continue
           }
           const seam = !tiny && (up - wallBaseUp) % (cellH * 1.55) < cellH * 0.4
           const shade = up > wallTopUp - cellH * 1.2 ? 0.45 : 0
           const base = seam ? woodDark : mixColor(woodMid, woodDark, shade)
-          push(out, col, row, GI(seam ? '▓' : '█'), scale(base, tint), 0)
+          emit(col, row, GI(seam ? '▓' : '█'), scale(base, tint), 0)
           continue
         }
 
@@ -757,9 +810,9 @@ export function createEntities(): Entities {
           if (up > roofUp + fascia * 0.2) {
             const cap = chimTopUp - up < cellH * 0.7
             if (cap) {
-              push(out, col, row, GI('█'), scale(isWinter ? snowInk : woodHi, tint), 0)
+              emit(col, row, GI('█'), scale(isWinter ? snowInk : woodHi, tint), 0)
             } else {
-              push(out, col, row, GI('▒'), scale(stoneInk, tint), 0)
+              emit(col, row, GI('▒'), scale(stoneInk, tint), 0)
             }
             continue
           }
@@ -774,17 +827,17 @@ export function createEntities(): Entities {
         if (slopeT > -0.02 && slopeT < 1.0) {
           const edge = Math.max(cellW * 0.42, cellH * 0.26)
           if (Math.abs(sd) < edge) {
-            push(out, col, row, GI('█'), scale(isWinter ? snowInk : woodHi, tint), 0)
+            emit(col, row, GI('█'), scale(isWinter ? snowInk : woodHi, tint), 0)
             continue
           }
           if (sd > edge && sd < edge + cellH * 0.85) {
             // 檐板底面：同一条线往里再补一档，屋顶才不是一根细棍
-            push(out, col, row, GI('▓'), scale(woodMid, tint), 0)
+            emit(col, row, GI('▓'), scale(woodMid, tint), 0)
             continue
           }
           if (isWinter && sd < -edge && sd > -edge - cellH) {
             // 冬天的雪堆在外側，把屋顶轮廓往天空里长一截
-            push(out, col, row, GI(hh > 0.55 ? '█' : '░'), scale(snowInk, tint), 0)
+            emit(col, row, GI(hh > 0.55 ? '█' : '░'), scale(snowInk, tint), 0)
             continue
           }
         }
@@ -792,7 +845,7 @@ export function createEntities(): Entities {
         // 檐口横梁：撑起墙外那截外檐
         if (up > slopeY0 - 0.005 * H && up < slopeY0 + 0.05 * H && lx > 0.012 * W && lx < 0.988 * W) {
           const snowCap = isWinter && up > slopeY0 + 0.018 * H
-          push(out, col, row, GI('█'), scale(snowCap ? snowInk : woodHi, tint), 0)
+          emit(col, row, GI('█'), scale(snowCap ? snowInk : woodHi, tint), 0)
           continue
         }
 
@@ -805,33 +858,165 @@ export function createEntities(): Entities {
               const gi = Math.floor(group)
               const inner = group - gi
               if (gi >= 0 && gi < 4 && inner > 0.16 && inner < 0.84) {
-                push(out, col, row, GI('▒'), scale(glass, tint), lit * 0.7)
+                emit(col, row, GI('▒'), scale(glass, tint), lit * 0.7)
                 continue
               }
             }
-            push(out, col, row, GI('▓'), scale(woodDark, tint), 0)
+            emit(col, row, GI('▓'), scale(woodDark, tint), 0)
             continue
           }
         }
       }
     }
 
-    // 烟柱：从烟囱口升起，跟风力一起斜过去，越高越淡，最后化进天空
+    // 烟柱：几何交给合成层按像素软渲染（见 ascii.ts 的 smokeOver），
+    // 字形只在烟的边缘补一圈（下面第二段）。
+    // 风向是带符号的：风往左吹，整根烟就往左倒，不再是永远右倾。
     const smokeCx = left + chimCx
-    const drift = H * (0.12 + 0.7 * clamp(ctx.windSpeed, 0, 1.6))
-    const rise = H * 1.25
-    for (let i = 0; i < 16; i++) {
-      const seed = hash2(i + 1, 3.7)
-      const life = (ctx.time * 0.13 + seed) % 1
-      const px = smokeCx + drift * life * life + Math.sin(ctx.time * 0.8 + seed * TAU) * cellW * (0.35 + life * 1.6)
-      const py = groundY - (chimTopUp + H * 0.02 + life * rise)
-      const col = Math.floor(px / cellW)
-      const row = Math.floor(py / cellH)
-      if (col < 0 || col >= cols || row < 0 || row >= rows) continue
+    const mouthY = groundY - (chimTopUp + H * 0.02)
+    const wind = ctx.windSpeed
+
+    // 灯源：光是从**玻璃和门**里出来的，不是一个盖住整面墙的方框——
+    // 所以按三联窗 + 木门 + 门灯一盏一盏地给，合成层各自加一圈衰减。
+    // 只有真的亮着才有强度：白天 / 关灯时 amount = 0，整段短路
+    const paneW = (winRx - winLx) / 3
+    const winMidUp = (winLowUp + winTopUp) / 2
+    const glows = ctx.glow
+    glows.count = 0
+    const addLamp = (lxPx: number, upY: number, radius: number) => {
+      if (glows.count >= MAX_GLOW_SOURCES) return
+      const g = glows.sources[glows.count]
+      g.x = (left + lxPx) / w
+      g.y = (groundY - upY) / h
+      g.r = radius
+      glows.count++
+    }
+    if (lit > 0.02) {
+      for (let k = 0; k < 3; k++) {
+        const paneCenter = winLx + paneW * (k + 0.5)
+        addLamp(paneCenter, winMidUp, Math.max(paneW * 1.5, cellW * 2))
+      }
+      addLamp((doorLx + doorRx) / 2, (deckTopUp + doorTopUp) / 2, Math.max((doorRx - doorLx) * 1.6, cellW * 2))
+      // 门边挂灯：很暖、很小的一颗
+      addLamp(0.805 * W, 0.475 * H, Math.max(cellW * 2.2, 0.05 * W))
+    }
+    glows.amount = lit
+    glows.color = mixColor(warm, [255, 236, 198], 0.35)
+
+    // 房子的点击热区：窗 + 门那一整片墙，往四周各留一格
+    const glowLx = Math.min(winLx, doorLx)
+    const glowRx = Math.max(winRx, doorRx)
+    ctx.house.x = (left + glowLx - cellW) / w
+    ctx.house.y = (groundY - winTopUp - cellH) / h
+    ctx.house.w = (glowRx - glowLx + cellW * 2) / w
+    ctx.house.h = (winTopUp - winLowUp + cellH * 2) / h
+
+    // 烟囱热区：屋顶以上那截石烟囱，格子太小时补到两格见方，
+    // 否则在高密度下根本点不中（点一下 = 开 / 关冒烟，见 engine.pointerDown）
+    const roofUpChim = apexUp - ((chimCx - apexLx) / slopeDx) * slopeUp
+    const chimTopPx = groundY - chimTopUp
+    const chimBotPx = groundY - Math.min(roofUpChim, 0.66 * H) + cellH * 1.5
+    ctx.chimney.x = (left + chimLx - cellW) / w
+    ctx.chimney.y = (chimTopPx - cellH) / h
+    ctx.chimney.w = Math.max((chimRx - chimLx + cellW * 2) / w, (cellW * 3) / w)
+    ctx.chimney.h = Math.max((chimBotPx - chimTopPx + cellH * 2) / h, (cellH * 3) / h)
+
+    // 不冒烟就到这里为止：烟柱和它的字形层都不出
+    if (!ctx.showSmoke) return
+    const windAbs = Math.min(Math.abs(wind), 1.6)
+    const windDir = Math.sign(wind)
+    // 风速的三件事（无风时烟是竖直的一根慢团子，大风时是又矮又斜的一缕）：
+    //   1. 高度：风越大越矮（被压平）
+    //   2. 弯折：无风先竖直再歪，大风贴着烟囱就斜出去
+    //   3. 湍流：风越大越碎、摊得越宽、也越淡
+    const turb = clamp(windAbs / 1.4, 0, 1)
+    const rise = H * (1.2 - 0.42 * windAbs)
+    ctx.smoke.x = clamp(smokeCx / w, 0, 1)
+    ctx.smoke.y = clamp(mouthY / h, 0, 1)
+    ctx.smoke.len = rise / h
+    ctx.smoke.drift = (H * (0.09 * windDir + 0.72 * wind)) / w
+    ctx.smoke.width = Math.max((H * 0.075 * (1 + 0.35 * turb)) / w, 0.004)
+    ctx.smoke.bend = lerp(2.3, 1.25, turb)
+    ctx.smoke.turb = turb
+    // 夜里烟比天色亮一点才读得出来，白天压暗一档；风一大就被吹薄
+    ctx.smoke.density = (0.29 + 0.22 * night) * (1 - 0.3 * turb)
+    ctx.smoke.color = mixColor(smokeInk, palette.cloudColor, 0.22 + 0.16 * night)
+
+    // 字形层：和天空的云一个规矩——只在烟的**边缘**撒一圈字，
+    // 云芯交给柔和的烟体（整片都撒上字就成了一团脏点）。
+    // 这里的值噪声与着色器同一套（同样的包络、同样的相位），
+    // 所以字正好长在烟的轮廓上，风一吹软烟和字一起斜过去。
+    const phase = ctx.time * (0.06 + 0.1 * windAbs)
+    const baseX = ctx.smoke.x * w
+    const baseY = ctx.smoke.y * h
+    const lenPx = Math.max(ctx.smoke.len * h, 1)
+    const driftPx = ctx.smoke.drift * w
+    const wPx = Math.max(ctx.smoke.width * w, 1)
+    const aspectFix = Math.max(w / h / 1.777778, 0.18)
+    const smokeTint = ctx.smoke.color
+    const bend = ctx.smoke.bend
+    const sstep = (e0: number, e1: number, x: number) => smoothstep01(clamp((x - e0) / (e1 - e0), 0, 1))
+    const nz = (x: number, y: number) => {
+      const xi = Math.floor(x)
+      const yi = Math.floor(y)
+      const xf = x - xi
+      const yf = y - yi
+      const u = xf * xf * (3 - 2 * xf)
+      const v = yf * yf * (3 - 2 * yf)
+      const a = hash2(xi, yi)
+      const b = hash2(xi + 1, yi)
+      const c = hash2(xi, yi + 1)
+      const d = hash2(xi + 1, yi + 1)
+      return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v
+    }
+
+    const halfSpan = (wPx * 4) / aspectFix + cellW
+    const sx0 = Math.min(baseX, baseX + driftPx) - halfSpan
+    const sx1 = Math.max(baseX, baseX + driftPx) + halfSpan
+    const sy0 = baseY - lenPx * 1.25
+    const sy1 = baseY + cellH
+    const scA = Math.max(0, Math.floor(sx0 / cellW))
+    const scB = Math.min(cols - 1, Math.ceil(sx1 / cellW))
+    const srA = Math.max(0, Math.floor(sy0 / cellH))
+    const srB = Math.min(rows - 1, Math.ceil(sy1 / cellH))
+
+    for (let row = srA; row <= srB; row++) {
+      const py = (row + 0.5) * cellH
+      const v = (baseY - py) / lenPx
+      if (v <= -0.02 || v >= 1) continue
+      const vv = clamp(v, 0, 1)
+      const birth = sstep(-0.04, 0.1, v)
+      const decay = 1 - sstep(0.42, 1, v)
+      const envelope = birth * decay
+      if (envelope <= 0.001) continue
+      const rowCx = baseX + driftPx * Math.pow(vv, Math.max(bend, 0.6))
+      // 半宽（屏幕像素）：着色器里 hx=1 的横向距离（含湍流的吹散加宽）
+      const rowHalfW = (wPx * (0.5 + 3.2 * vv) * (1 + 0.4 * turb)) / aspectFix
       const bg = gradientAt(stops, stopY, (row + 0.5) / rows)
-      const ink = mixColor(smokeInk, bg, life * 0.8)
-      const g = life < 0.18 ? 'o' : life < 0.6 ? '.' : '·'
-      push(out, col, row, GI(g), scale(ink, 0.92 + (1 - life) * 0.2), 0)
+      for (let col = scA; col <= scB; col++) {
+        const hx = ((col + 0.5) * cellW - rowCx) / rowHalfW
+        if (Math.abs(hx) > 2.4) continue
+        const nx = hx * (1.45 + 0.55 * turb)
+        const ny = vv * 3.2 - phase
+        let body = nz(nx, ny) * 0.62 + nz(nx * 2.1 + 5.2, ny * 1.7 + 1.3) * 0.38
+        // 与着色器同一条高频细节：大风时边缘起毛
+        body = lerp(body, nz(nx * 4.3 + 2.7, ny * 4.3 + 8.1) * 0.6 + body * 0.4, 0.55 * turb)
+        // 边缘扰动（与着色器同一条噪声）：大起伏 + 小毛刺，走得比烟本身快
+        const wobPhase = phase * 3.4
+        const wob =
+          nz(vv * 3.6 - wobPhase, ctx.smoke.x * 31 + 4.7) - 0.5 + (nz(vv * 7.4 - wobPhase * 1.6, 11.3) - 0.5) * 0.55
+        const edge = Math.abs(hx) + wob * (0.55 + 0.5 * turb)
+        const lateral = 1 - sstep(0.25, 1, edge)
+        const fray = sstep(0.3, 0.72, body)
+        // 中轴保底（同着色器）：柱身中间不许有洞，噪声只咬两侧和顶部
+        const core = 1 - sstep(0.12, 0.8, edge)
+        const cov = lerp(fray, 1, core) * lateral * envelope
+        // 只取边缘那一圈（和天空的云同一条带宽）：烟芯交给柔和烟体
+        if (cov < 0.06 || cov > 0.46) continue
+        const q = cov / 0.46
+        const ch = q < 0.4 ? '·' : q < 0.75 ? '.' : '~'
+        push(out, col, row, GI(ch), mixColor(bg, smokeTint, 0.5 + 0.25 * night), 0)
+      }
     }
   }
 
@@ -843,7 +1028,7 @@ export function createEntities(): Entities {
     const towerMain: RGB = isNight ? [215, 228, 245] : [255, 255, 255]
     const towerShade: RGB = isNight ? [168, 186, 212] : [232, 238, 244]
 
-    // 风机：横向位置由滑杆决定（默认黄金分割线，距左侧 61.8%），
+    // 风机：横向位置由滑杆决定（默认偏右 0.8——不要挤在中线上，中段留给麦田），
     // 轮毂高度也在黄金分割链上（距顶部 23.6%），塔基还是压在地平线下面的田里。
     // 地平线可调后，轮毂改跟地平线保持固定落差（默认构图下仍是 23.6%，塔高不随滑杆变），
     // 否则地平线一抬高，风机就只剩半截。
@@ -903,6 +1088,15 @@ export function createEntities(): Entities {
     }
 
     push(out, hubCol, hubRow, gHub, towerMain, 1)
+
+    // 点击热区：塔柱 + 轮毂那颗 '@'（轮毂是实心的，点它最有落下感），
+    // 叶片不参与——叶片一直在转，抓不住一个固定的落点
+    const hubTopPx = (hubRow - 0.5) * cellH
+    const towerBotPx = Math.min(rows - 1, baseRow + 1) * cellH
+    ctx.turbine.x = (hubCol * cellW - cellW) / w
+    ctx.turbine.y = hubTopPx / h
+    ctx.turbine.w = (cellW * 3) / w
+    ctx.turbine.h = Math.max((towerBotPx - hubTopPx) / h, cellH * 1.5 / h)
   }
 
   // 星、星座、流星、鸟、天气、萤火：麦田之后画，永远在最上层

@@ -30,7 +30,7 @@ void main() {
   float nx = (col + 0.5) / uCols;
   float ny = (row + 0.5) / uRows;
 
-  vec3 base = celestialGlowAt(skyGrad(ny), vec2(nx, ny));
+  vec3 base = celestialGlowAt(skyGrad(vec2(nx, ny)), vec2(nx, ny));
   // 云体（厚薄）交给合成层，这里只负责在云厚的地方插字形，
   // 于是云既有柔和的体积，又留一层 ASCII 纹理。
   vec3 rgb = cloudOver(base, vec2(nx, ny));

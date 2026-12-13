@@ -64,6 +64,17 @@ function resetKey<K extends keyof Settings>(key: K) {
   settings.value[key] = DEFAULT_SETTINGS[key]
 }
 
+// 密度滑杆：左疏右密。fontSize 越大格子越大 = 字越稀，
+// 所以滑杆位置和存储值是反的，在这里翻一道，设置本身不改语义。
+const DENSITY_MIN = 6
+const DENSITY_MAX = 24
+const density = computed({
+  get: () => DENSITY_MIN + DENSITY_MAX - settings.value.fontSize,
+  set: (v: number) => {
+    settings.value.fontSize = DENSITY_MIN + DENSITY_MAX - v
+  },
+})
+
 // 行尾的重置按钮：该行偏离默认值才显示（位置始终占着，出现时行不会跳）
 const ResetBtn = defineComponent({
   props: {
@@ -325,7 +336,7 @@ onMounted(() => {
     </label>
     <label class="slider">
       <span>密度</span>
-      <input v-model.number="settings.fontSize" type="range" min="6" max="24" step="1" aria-label="密度" />
+      <input v-model.number="density" type="range" :min="DENSITY_MIN" :max="DENSITY_MAX" step="1" aria-label="密度（左疏右密）" />
       <ResetBtn :show="dirty.fontSize" label="密度" @reset="resetKey('fontSize')" />
     </label>
     <label class="slider">
@@ -382,7 +393,7 @@ onMounted(() => {
       <input
         v-model.number="settings.houseX"
         type="range"
-        min="0.15"
+        min="0.08"
         max="0.9"
         step="0.01"
         aria-label="木屋位置（左到右）"
