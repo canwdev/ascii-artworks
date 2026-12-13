@@ -35,7 +35,7 @@ export interface Settings {
   hidden: boolean // 面板当前是否收起成贴边齿轮；网页与 WE 默认都先显示齿轮
   showTurbine: boolean
   celestial: CelestialMode // auto | sun | moon | off
-  fpsCap: number // 0 = 跟随刷新率；其余会吸附到刷新率的整数分之一，节奏才均匀
+  fpsCap: number // 0 = 跟随刷新率；其余会吸附到刷新率的整数分之一，节奏才均匀。默认 30：壁纸常年挂在后台，没必要跑满刷新率
   maxDpr: number // 绘制缓冲的 DPR 目标：0 = 自动（跟随屏幕，封顶 2）；其余是绝对值
   panelPos: Pos | null // 像素；null 表示默认位置（右侧贴边、与贴边图标同高）
   fabPos: Pos | null // 像素；null 表示贴右边、距底部 20%
@@ -54,7 +54,7 @@ export const DEFAULT_SETTINGS: Settings = {
   hidden: true,
   showTurbine: true,
   celestial: 'auto',
-  fpsCap: 0,
+  fpsCap: 30,
   maxDpr: 0,
   panelPos: null,
   fabPos: null,

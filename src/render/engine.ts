@@ -166,6 +166,8 @@ export class AnemoiEngine {
   maxDpr: number
   /** 帧率上限：0 = 跟随刷新率 */
   fpsCap: number
+  /** 时间倍率：只给开发模式用（`?speed=` 或 `__anemoi.setSpeed()`），正式环境恒为 1 */
+  speed: number
 
   palette: Palette
   stops: RGB[]
@@ -239,7 +241,8 @@ export class AnemoiEngine {
     this.dpr = 1
     this.frame = 0
     this.maxDpr = 2
-    this.fpsCap = 0
+    this.fpsCap = 30
+    this.speed = 1
     this._refresh = 60
     this._frameInterval = 0
     this._probeStart = 0
@@ -749,6 +752,17 @@ export class AnemoiEngine {
   }
 
   /**
+   * 时间倍率（开发用）：整个时间轴按倍数推进——云漂、事件、换季淡入、光影缓动全一起快进，
+   * 于是「跑上几个小时会怎样」几秒就能看到。取值范围限死在 0.05..64，
+   * 再大就超出单帧步长的意义了（一帧跨过好几秒，低频事件会排成一队）。
+   * 不改帧率上限：倍率只是让每一帧代表更多时间，不额外烧 GPU。
+   */
+  setSpeed(speed: number) {
+    this.speed = Number.isFinite(speed) ? Math.min(64, Math.max(0.05, speed)) : 1
+    this._dirty = true
+  }
+
+  /**
    * 绘制缓冲的 DPR 目标。0 = 自动（跟随屏幕 DPR，封顶 2）。
    * 非 0 是绝对值：在 100% 缩放的屏上选 1.5 / 2.0 就是超采样（字形明显更锐），
    * 在高缩放屏上选 1.0 就是主动降采样（填充率直接降四倍）。
@@ -944,6 +958,9 @@ export class AnemoiEngine {
   }
 
   tick(dt: number) {
+    // 开发用时间倍率：在 dt 上乘一次，后面所有累计量（this.time、云的漂移积分、事件计时）
+    // 就自动跟着快进，不用每处单独改
+    if (this.speed !== 1) dt *= this.speed
     if (!this.paused) this.time += dt
     const step = this.paused ? 0 : dt
 

@@ -42,6 +42,12 @@ onMounted(() => {
   eng.start()
   if (!foreground.value) eng.stop()
   window.__anemoi = eng
+
+  // 开发模式：时间倍率。控制台里 `__anemoi.setSpeed(20)`，
+  // 把几小时后的画面（云的漂移、换季、日落）拉到几秒钟里看
+  if (import.meta.env.DEV) {
+    console.info('[anemoi] 开发模式：__anemoi.setSpeed(N) 调时间倍率（1 = 正常）')
+  }
 })
 
 onUnmounted(() => {
