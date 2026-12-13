@@ -96,12 +96,6 @@
         "text": "启用控制面板",
         "type": "bool",
         "value": true
-      },
-      "powerSave": {
-        "order": 14,
-        "text": "省电（无人操作时降帧）",
-        "type": "bool",
-        "value": true
       }
     }
   }

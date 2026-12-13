@@ -16,10 +16,11 @@
 | `bun run build` | 类型检查后产出 `dist/index.html`（单文件）+ `dist/favicon.png` |
 | `bun run preview:shot` | 用本机 Chrome + ffmpeg 重新生成 `public/preview.gif`（WE 动图封面） |
 
-默认帧率上限 30（`settings.fpsCap`）；「省电」默认开：连续 5 分钟没有指针交互就把帧率压到 5fps
-（此时改用 `setTimeout` 唤醒，不再跟垂直同步空转），一动鼠标立刻回到设置的帧率。
+默认帧率上限 30（`settings.fpsCap`）。**省电是固定行为，没有开关**：连续 5 分钟没有指针交互就把
+帧率压到 5fps（此时改用 `setTimeout` 唤醒，不再跟垂直同步空转），一动即回到设置的帧率。
+WebGL 上下文恒定带 `desynchronized: true`（直绘合成），也没有开关。
 控制台 `__anemoi.setSpeed(N)` 可把时间轴加速（云的漂移、换季、日落几秒看完），
-`__anemoi.setPowerSave(false)` / `__anemoi.idleAfter = 10` 可以在几秒内复现省电档，`__anemoiReset()` 恢复默认设置。
+`__anemoi.idleAfter = 10` 可以在几秒内复现省电档，`__anemoiReset()` 恢复默认设置。
 
 ## 结构
 

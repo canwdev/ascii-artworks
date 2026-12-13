@@ -25,7 +25,7 @@ const autoHour = computed(() => clockHour(now.value))
 const today = computed(() => formatDate(now.value))
 
 onMounted(() => {
-  const eng = new AnemoiEngine(canvas.value as HTMLCanvasElement, { desync: settings.value.desync })
+  const eng = new AnemoiEngine(canvas.value as HTMLCanvasElement)
   engine = eng
   eng.setSeason(seasonKey.value)
   eng.setHour(settings.value.hour)
@@ -58,7 +58,6 @@ onMounted(() => {
   eng.setLens(settings.value.lens)
   eng.setMaxDpr(settings.value.maxDpr)
   eng.setFpsCap(settings.value.fpsCap)
-  eng.setPowerSave(settings.value.powerSave)
   eng.start()
   if (!foreground.value) eng.stop()
   window.__anemoi = eng
@@ -165,10 +164,6 @@ watch(
 watch(
   () => settings.value.fpsCap,
   (v) => engine?.setFpsCap(v),
-)
-watch(
-  () => settings.value.powerSave,
-  (v) => engine?.setPowerSave(v),
 )
 </script>
 

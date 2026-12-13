@@ -59,8 +59,6 @@ const dirty = computed(() => ({
   celestial: differs('celestial'),
   fpsCap: differs('fpsCap'),
   maxDpr: differs('maxDpr'),
-  powerSave: differs('powerSave'),
-  desync: differs('desync'),
 }))
 
 function resetKey<K extends keyof Settings>(key: K) {
@@ -149,8 +147,9 @@ function formatDpr(v: number): string {
   return Number.isInteger(v) ? v.toFixed(1) : String(v)
 }
 
+// 「自动」四舍五入到两位小数显示（实际值本身已经吸附到 0.02 的整数倍，见 render/budget.ts）
 const dprLabels = computed(() =>
-  DPR_OPTIONS.map((v) => (v > 0 ? formatDpr(v) : `自动（${formatDpr(autoDpr.value)}）`)),
+  DPR_OPTIONS.map((v) => (v > 0 ? formatDpr(v) : `自动（${autoDpr.value.toFixed(2)}）`)),
 )
 
 function pickIndex(list: number[], v: number): string {
@@ -437,7 +436,7 @@ onMounted(() => {
 
     <div class="sep"></div>
 
-    <label class="field" title="帧率上限：不限 = 跟随刷新率；其余吸附到刷新率的整数分之一，节奏才均匀">
+    <label class="field" title="帧率上限：不限 = 跟随刷新率；其余吸附到刷新率的整数分之一，节奏才均匀。连续 5 分钟没人碰过画面会自动降到 5fps（省电），一动即恢复">
       <span>帧率</span>
       <span class="pick">
         <select v-model="fpsPick" aria-label="帧率上限">
@@ -456,36 +455,6 @@ onMounted(() => {
       </span>
       <ResetBtn :show="dirty.maxDpr" label="渲染精度" @reset="resetKey('maxDpr')" />
     </label>
-
-    <div class="row">
-      <button
-        class="row-toggle"
-        type="button"
-        role="switch"
-        title="省电：连续 5 分钟没人碰过画面就把帧率降到 5fps（一动鼠标就回到设置的帧率）。壁纸绝大多数时间都该待在这一档"
-        :aria-checked="settings.powerSave"
-        @click="settings.powerSave = !settings.powerSave"
-      >
-        <span>省电</span>
-        <span class="switch" :class="{ on: settings.powerSave }" aria-hidden="true"><i></i></span>
-      </button>
-      <ResetBtn :show="dirty.powerSave" label="省电" @reset="resetKey('powerSave')" />
-    </div>
-
-    <div class="row">
-      <button
-        class="row-toggle"
-        type="button"
-        role="switch"
-        title="直绘合成（desynchronized canvas）：少一次合成器拷贝，省一点常驻开销；刷新页面后生效。个别驱动上可能出现撕裂，遇到就关掉"
-        :aria-checked="settings.desync"
-        @click="settings.desync = !settings.desync"
-      >
-        <span>直绘</span>
-        <span class="switch" :class="{ on: settings.desync }" aria-hidden="true"><i></i></span>
-      </button>
-      <ResetBtn :show="dirty.desync" label="直绘" @reset="resetKey('desync')" />
-    </div>
 
     <div class="sep"></div>
 

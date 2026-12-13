@@ -68,6 +68,7 @@ const MAX_HORIZON = 0.78
 /**
  * 省电：连续多久没人碰过画面（秒）之后降到 IDLE_FPS。
  * 壁纸绝大多数时间没人交互，30fps 与 5fps 在「云在漂、草在动」这个速度上很难分辨。
+ * 没有开关：常驻壁纸永远该待在这一档，控制台可用 `__anemoi.idleAfter = 10` 缩短来复现。
  */
 const IDLE_AFTER_S = 300
 const IDLE_FPS = 5
@@ -240,12 +241,8 @@ export class AnemoiEngine {
   maxDpr: number
   /** 帧率上限：0 = 跟随刷新率 */
   fpsCap: number
-  /** 省电：无人操作 idleAfter 秒后把帧率压到 IDLE_FPS（设置里的「省电」） */
-  powerSave: boolean
   /** 无人交互多久后进入省电档（秒）。控制台可改：`__anemoi.idleAfter = 10` */
   idleAfter: number
-  /** 创建 WebGL 上下文时是否要 desynchronized（直绘合成）。只能在启动时决定 */
-  readonly desync: boolean
   /** 时间倍率：控制台用（`?speed=` 或 `__anemoi.setSpeed()`），默认 1 */
   speed: number
 
@@ -313,9 +310,8 @@ export class AnemoiEngine {
   /** 暂停帧的脏标记：为 false 表示画面自上次绘制以来没有任何变化，可以整帧跳过 */
   private _dirty: boolean
 
-  constructor(canvas: HTMLCanvasElement, opts: { desync?: boolean } = {}) {
+  constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
-    this.desync = !!opts.desync
     this.entities = createEntities()
 
     this.seasonKey = 'autumn'
@@ -341,7 +337,6 @@ export class AnemoiEngine {
     this.frame = 0
     this.maxDpr = 2
     this.fpsCap = 30
-    this.powerSave = true
     this.idleAfter = IDLE_AFTER_S
     this._idle = false
     this._lastInput = 0
@@ -412,20 +407,20 @@ export class AnemoiEngine {
     if (this.atlas) this.atlas.texture.dispose()
     if (this.renderer) this.renderer.dispose()
 
-    // 直绘合成（desynchronized）只能在建上下文时决定，所以它是启动选项。
-    // 不开启时完全不插手：交给 three 自己建上下文，行为与以前一致。
-    const provided = this.desync
-      ? (this.canvas.getContext('webgl2', {
-          antialias: false,
-          alpha: false,
-          depth: false,
-          stencil: false,
-          premultipliedAlpha: true,
-          preserveDrawingBuffer: false,
-          powerPreference: 'default',
-          desynchronized: true,
-        }) ?? undefined)
-      : undefined
+    // 直绘合成（desynchronized）：少掉合成器那一次同步 / 拷贝，常驻场景省一点开销。
+    // 这个属性只能在建上下文时决定，所以自己建好再交给 three；
+    // 拿不到就退回 undefined，照旧让 three 自己建。
+    const provided =
+      this.canvas.getContext('webgl2', {
+        antialias: false,
+        alpha: false,
+        depth: false,
+        stencil: false,
+        premultipliedAlpha: true,
+        preserveDrawingBuffer: false,
+        powerPreference: 'default',
+        desynchronized: true,
+      }) ?? undefined
 
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
@@ -936,20 +931,6 @@ export class AnemoiEngine {
   }
 
   /**
-   * 省电（设置里的「省电」）：连续 idleAfter 秒没有指针交互就把帧率压到 IDLE_FPS。
-   * 壁纸几乎永远没人碰，这一档才是真正长期生效的帧率。
-   */
-  setPowerSave(on: boolean) {
-    const next = !!on
-    if (next === this.powerSave) return
-    this.powerSave = next
-    // 关掉省电 = 立刻回到设置的帧率；打开则从现在重新计时
-    if (!next && this._idle) this._idle = false
-    this._lastInput = performance.now()
-    this._applyCap()
-  }
-
-  /**
    * 时间倍率（开发用）：整个时间轴按倍数推进——云漂、事件、换季淡入、光影缓动全一起快进，
    * 于是「跑上几个小时会怎样」几秒就能看到。取值范围限死在 0.05..64，
    * 再大就超出单帧步长的意义了（一帧跨过好几秒，低频事件会排成一队）。
@@ -983,9 +964,9 @@ export class AnemoiEngine {
     this._frameInterval = (1000 * divisor) / this._refresh
   }
 
-  /** 当前真正生效的帧率上限：省电档会把 settings 里的上限再压一档 */
+  /** 当前真正生效的帧率上限：省电档会把设置里的上限再压一档 */
   private capNow(): number {
-    if (!this.powerSave || !this._idle) return this.fpsCap
+    if (!this._idle) return this.fpsCap
     return this.fpsCap > 0 ? Math.min(this.fpsCap, IDLE_FPS) : IDLE_FPS
   }
 
@@ -1301,7 +1282,7 @@ export class AnemoiEngine {
     if (this._gpuLost) return
 
     // 省电档：长时间无人交互就降帧（只改帧率，不换驱动方式以外的任何东西）
-    if (this.powerSave && !this._idle && ts - this._lastInput > this.idleAfter * 1000) {
+    if (!this._idle && ts - this._lastInput > this.idleAfter * 1000) {
       this._idle = true
       // _applyCap 会重排回调（含 rAF ⇄ 定时器切换），所以这里直接返回
       this._applyCap()
