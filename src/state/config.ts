@@ -10,7 +10,7 @@ const LEGACY_KEY = 'ascii_wheat_wallpaper_config_v1'
 
 // 帧率上限 / 渲染精度的档位表：combo 下标 → 真实取值。
 // 两者都只在网页控制面板里出现（WE 不再声明这两项）。
-export const FPS_OPTIONS = [0, 60, 45, 30, 24, 10, 5]
+export const FPS_OPTIONS = [0, 60, 45, 30, 24, 15, 10, 5]
 export const DPR_OPTIONS = [0, 2, 1.5, 1.25, 1, 0.75, 0.5]
 
 export type SeasonSetting = 'auto' | SeasonKey
@@ -43,7 +43,9 @@ export interface Settings {
   horizon: number // 地平线纵向位置：0 = 贴顶（全是田地），1 = 贴底（全是天空）；默认黄金分割 0.382
   celestial: CelestialMode // auto | sun | moon | off
   fpsCap: number // 0 = 跟随刷新率；其余会吸附到刷新率的整数分之一，节奏才均匀。默认 30：壁纸常年挂在后台，没必要跑满刷新率
-  maxDpr: number // 绘制缓冲的 DPR 目标：0 = 自动（跟随屏幕，封顶 2）；其余是绝对值
+  maxDpr: number // 绘制缓冲的 DPR 目标：0 = 自动（跟随屏幕、封顶 2，并受设备像素预算约束，见 render/budget.ts）；其余是绝对值
+  powerSave: boolean // 省电：连续几分钟没人碰过画面就降到 5fps（壁纸绝大多数时间是这种状态）
+  desync: boolean // 直绘合成（desynchronized canvas）：省一点合成器开销，只能在启动时决定，改完要刷新
   panelPos: Pos | null // 像素；null 表示默认位置（右侧贴边、与贴边图标同高）
   fabPos: Pos | null // 像素；null 表示贴右边、距底部 20%
 }
@@ -70,6 +72,8 @@ export const DEFAULT_SETTINGS: Settings = {
   celestial: 'auto',
   fpsCap: 30,
   maxDpr: 0,
+  powerSave: true,
+  desync: false,
   panelPos: null,
   fabPos: null,
 }

@@ -4,6 +4,7 @@ import { computed, defineComponent, h, nextTick, onMounted, ref, watch } from 'v
 import { useDraggable, useEventListener, useFullscreen, useThrottleFn } from '@vueuse/core'
 import { settings, DEFAULT_SETTINGS, DPR_OPTIONS, FPS_OPTIONS } from '../state/config'
 import type { Settings } from '../state/config'
+import { autoDpr as autoDprFor } from '../render/budget'
 import { SEASONS, LIGHTS, LIGHT_HOURS, SEASON_KEYS, LIGHT_KEYS } from '../state/palette'
 import type { LightKey, SeasonKey } from '../state/palette'
 import { formatClock } from '../state/auto'
@@ -58,6 +59,8 @@ const dirty = computed(() => ({
   celestial: differs('celestial'),
   fpsCap: differs('fpsCap'),
   maxDpr: differs('maxDpr'),
+  powerSave: differs('powerSave'),
+  desync: differs('desync'),
 }))
 
 function resetKey<K extends keyof Settings>(key: K) {
@@ -132,11 +135,15 @@ const lensLabel = computed(() =>
 )
 
 // 帧率上限 / 渲染精度：档位映射表在 state/config.ts
-const FPS_LABELS = ['不限', '60', '45', '30', '24', '10', '5']
+const FPS_LABELS = ['不限', '60', '45', '30', '24', '15', '10', '5']
 
-// 「自动」实际会选中哪个 DPR：与 engine.resize() 里的公式保持一致（min(设备 DPR, 2)）。
+// 「自动」实际会选中哪个 DPR：与 engine.resize() / render/budget.ts 里的公式保持一致。
 // 用 ref 是因为换屏 / 改缩放后 devicePixelRatio 会变，标签要跟着变
-const autoDpr = ref(Math.min(window.devicePixelRatio || 1, 2))
+const autoDpr = ref(computeAutoDpr())
+
+function computeAutoDpr(): number {
+  return autoDprFor(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1)
+}
 
 function formatDpr(v: number): string {
   return Number.isInteger(v) ? v.toFixed(1) : String(v)
@@ -210,7 +217,7 @@ function commit() {
 // resize 时把面板收回视口；节流 120ms，避免拖动窗口时每帧重排
 const handleResize = useThrottleFn(() => {
   // 换屏 / 改 Windows 缩放后 devicePixelRatio 会变，「自动」括号里的值要跟上
-  autoDpr.value = Math.min(window.devicePixelRatio || 1, 2)
+  autoDpr.value = computeAutoDpr()
   commit()
 }, 120)
 useEventListener(window, 'resize', handleResize)
@@ -449,6 +456,36 @@ onMounted(() => {
       </span>
       <ResetBtn :show="dirty.maxDpr" label="渲染精度" @reset="resetKey('maxDpr')" />
     </label>
+
+    <div class="row">
+      <button
+        class="row-toggle"
+        type="button"
+        role="switch"
+        title="省电：连续 5 分钟没人碰过画面就把帧率降到 5fps（一动鼠标就回到设置的帧率）。壁纸绝大多数时间都该待在这一档"
+        :aria-checked="settings.powerSave"
+        @click="settings.powerSave = !settings.powerSave"
+      >
+        <span>省电</span>
+        <span class="switch" :class="{ on: settings.powerSave }" aria-hidden="true"><i></i></span>
+      </button>
+      <ResetBtn :show="dirty.powerSave" label="省电" @reset="resetKey('powerSave')" />
+    </div>
+
+    <div class="row">
+      <button
+        class="row-toggle"
+        type="button"
+        role="switch"
+        title="直绘合成（desynchronized canvas）：少一次合成器拷贝，省一点常驻开销；刷新页面后生效。个别驱动上可能出现撕裂，遇到就关掉"
+        :aria-checked="settings.desync"
+        @click="settings.desync = !settings.desync"
+      >
+        <span>直绘</span>
+        <span class="switch" :class="{ on: settings.desync }" aria-hidden="true"><i></i></span>
+      </button>
+      <ResetBtn :show="dirty.desync" label="直绘" @reset="resetKey('desync')" />
+    </div>
 
     <div class="sep"></div>
 

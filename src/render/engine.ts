@@ -12,6 +12,9 @@ import { makeSprites } from './sprites'
 import type { SpriteLayer } from './sprites'
 import { makeAsciiPass } from './ascii'
 import type { AsciiPass } from './ascii'
+import { makeBackground, BG_SCALE, BG_EVERY } from './background'
+import type { BackgroundPass } from './background'
+import { autoDpr } from './budget'
 import { createEntities, celestialArc } from './entities'
 import { MAX_RIPPLES } from './glsl'
 import type { Entities } from './entities'
@@ -61,6 +64,19 @@ const CLOUD_RIM_AT_DEFAULT = GOLDEN_MINOR * CLOUD_RIM_RATIO
 /** 地平线可调范围：上下各留一点，免得天空 / 田地彻底消失 */
 const MIN_HORIZON = 0.18
 const MAX_HORIZON = 0.78
+
+/**
+ * 省电：连续多久没人碰过画面（秒）之后降到 IDLE_FPS。
+ * 壁纸绝大多数时间没人交互，30fps 与 5fps 在「云在漂、草在动」这个速度上很难分辨。
+ */
+const IDLE_AFTER_S = 300
+const IDLE_FPS = 5
+
+/** 调色板重算的最小间隔（小时）：真实时间 1 分钟 = 1/60 h。见 updateLighting() */
+const PALETTE_STEP = 1 / 60
+
+/** 帧率低于这个值时不再跟垂直同步空转（rAF 每秒会醒 60~144 次，只为立刻 return） */
+const TIMER_FPS = 15
 
 /** 云在给定风速下的漂移速率。开方把大风段压扁：风从 0.5 拉到 2.8 只快一倍多，不会快到失真 */
 function cloudDriftRate(w: number): number {
@@ -160,7 +176,10 @@ export class AnemoiEngine {
   field!: FieldPass
   sprites!: SpriteLayer
   ascii!: AsciiPass
+  bg!: BackgroundPass
   cellRT!: THREE.WebGLRenderTarget
+  /** 天色 + 云 + 天体柔光：低分辨率 RT，按 BG_EVERY 分频重画（见 background.ts） */
+  bgRT!: THREE.WebGLRenderTarget
 
   entities: Entities
   /** 烟囱的烟柱：几何由 entities 每帧写，颜色 / 透明度也在里面定；合成层按像素画 */
@@ -221,6 +240,12 @@ export class AnemoiEngine {
   maxDpr: number
   /** 帧率上限：0 = 跟随刷新率 */
   fpsCap: number
+  /** 省电：无人操作 idleAfter 秒后把帧率压到 IDLE_FPS（设置里的「省电」） */
+  powerSave: boolean
+  /** 无人交互多久后进入省电档（秒）。控制台可改：`__anemoi.idleAfter = 10` */
+  idleAfter: number
+  /** 创建 WebGL 上下文时是否要 desynchronized（直绘合成）。只能在启动时决定 */
+  readonly desync: boolean
   /** 时间倍率：控制台用（`?speed=` 或 `__anemoi.setSpeed()`），默认 1 */
   speed: number
 
@@ -252,6 +277,15 @@ export class AnemoiEngine {
   private _lastRender: number
   private _timer: number
   private _hudScale: number
+  /** 正在 rAF / 定时器回调里执行（见 frameStep） */
+  private _inFrame: boolean
+  /** 这一帧的背景层（云 / 天色）要不要重画 */
+  private _bgDirty: boolean
+  private _bgCount: number
+  /** 省电档：已经降过频了（下一次指针事件会退出） */
+  private _idle: boolean
+  /** 最后一次指针交互的时间戳（performance.now()，与 rAF / 定时器的时基一致） */
+  private _lastInput: number
   private _atlasKey!: string
   private _cleanup: () => void
   // 低频随机事件：流星 / 鸟群 / 阵风
@@ -279,8 +313,9 @@ export class AnemoiEngine {
   /** 暂停帧的脏标记：为 false 表示画面自上次绘制以来没有任何变化，可以整帧跳过 */
   private _dirty: boolean
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, opts: { desync?: boolean } = {}) {
     this.canvas = canvas
+    this.desync = !!opts.desync
     this.entities = createEntities()
 
     this.seasonKey = 'autumn'
@@ -306,6 +341,13 @@ export class AnemoiEngine {
     this.frame = 0
     this.maxDpr = 2
     this.fpsCap = 30
+    this.powerSave = true
+    this.idleAfter = IDLE_AFTER_S
+    this._idle = false
+    this._lastInput = 0
+    this._inFrame = false
+    this._bgDirty = true
+    this._bgCount = 0
     this.speed = 1
     this._refresh = 60
     this._frameInterval = 0
@@ -366,11 +408,28 @@ export class AnemoiEngine {
   private initGpu() {
     // 旧上下文已经失效，dispose 只是把 three 那边的引用和监听清掉
     if (this.cellRT) this.cellRT.dispose()
+    if (this.bgRT) this.bgRT.dispose()
     if (this.atlas) this.atlas.texture.dispose()
     if (this.renderer) this.renderer.dispose()
 
+    // 直绘合成（desynchronized）只能在建上下文时决定，所以它是启动选项。
+    // 不开启时完全不插手：交给 three 自己建上下文，行为与以前一致。
+    const provided = this.desync
+      ? (this.canvas.getContext('webgl2', {
+          antialias: false,
+          alpha: false,
+          depth: false,
+          stencil: false,
+          premultipliedAlpha: true,
+          preserveDrawingBuffer: false,
+          powerPreference: 'default',
+          desynchronized: true,
+        }) ?? undefined)
+      : undefined
+
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
+      context: provided,
       antialias: false,
       alpha: false,
       // 四趟场景全部 depthTest/depthWrite = false，靠绘制顺序分层：
@@ -396,6 +455,7 @@ export class AnemoiEngine {
     this.field = makeField(this.U, this.grid)
     this.sprites = makeSprites(this.U)
     this.ascii = makeAsciiPass(this.U, this.atlas)
+    this.bg = makeBackground(this.U)
 
     this.cellRT = new THREE.WebGLRenderTarget(1, 1, {
       type: THREE.HalfFloatType,
@@ -405,6 +465,18 @@ export class AnemoiEngine {
       stencilBuffer: false,
     })
     this.ascii.setSource(this.cellRT.texture)
+
+    // 背景层：低分辨率 + 双线性放大。半浮点保天色的渐变不出现色阶
+    this.bgRT = new THREE.WebGLRenderTarget(1, 1, {
+      type: THREE.HalfFloatType,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: false,
+      stencilBuffer: false,
+    })
+    this.ascii.setBackground(this.bgRT.texture)
+    this._bgDirty = true
+    this._bgCount = 0
 
     this.applyGlyphs()
     this.applyPaletteUniforms()
@@ -438,7 +510,9 @@ export class AnemoiEngine {
    */
   setSeed(seed: number) {
     this.seed = seed >>> 0
-    this._dirty = true
+    // 云型 / 山形都换了，背景层要整张重画
+    this._bgDirty = true
+    this._touch()
 
     // 天空：云型 + 云量阈值 + 远山的主频 / 相位 / 峰高
     const skyRng = stream(this.seed, 'sky')
@@ -481,6 +555,8 @@ export class AnemoiEngine {
   /** 换一屏（面板上的「重新洗牌」） */
   reshuffle() {
     this.setSeed(randomSeed())
+    // 人在按按钮：从省电档里醒过来
+    this._kick()
   }
 
   /* ---------------- 布局 ---------------- */
@@ -490,11 +566,12 @@ export class AnemoiEngine {
     const h = window.innerHeight
     // 屏幕原生 DPR（缩放 150% 就是 1.5）
     const native = window.devicePixelRatio || 1
-    // maxDpr = 0 时是自动：跟随屏幕，封顶 2（原来的 min(devicePixelRatio, 2) 行为，
-    // 高缩放屏保持原生锐度，100% 缩放的屏不会无谓地开超采样）
-    const target = this.maxDpr > 0 ? this.maxDpr : Math.min(native, 2)
+    // maxDpr = 0 时是自动：跟随屏幕，封顶 2，再受设备像素预算约束（见 budget.ts）。
+    // 4K / 5K / 超宽 + 高缩放屏上，按原生 DPR 开缓冲会到两三千万像素，
+    // 合成层是逐像素跑的，那等于凭空多烧几倍 GPU；ASCII 的硬边风格不需要那么多像素
+    const target = this.maxDpr > 0 ? this.maxDpr : autoDpr(w, h, native)
     this.dpr = Math.max(0.5, Math.min(3, target))
-    this._dirty = true
+    this._touch()
 
     // HUD 缩放：面板尺寸全走 CSS 变量 --hud（见 styles/hud.css）。
     // WE 里 devicePixelRatio 恒为 1，4K 屏的 176px 面板只占屏幕宽度的 4.6%，
@@ -509,8 +586,10 @@ export class AnemoiEngine {
     this.canvas.style.width = w + 'px'
     this.canvas.style.height = h + 'px'
     // 降采样（精度 < 屏幕原生）时浏览器会双线性把画面拉大，笔画会发腮；
-    // ASCII 要的是硬边，这一档改用像素复制；超采样时反过来必须留给浏览器做平滑下采样
-    this.canvas.style.imageRendering = this.dpr < native - 0.01 ? 'pixelated' : 'auto'
+    // ASCII 要的是硬边，这一档改用像素复制；超采样时反过来必须留给浏览器做平滑下采样。
+    // 只降不到一成（像素预算带来的 1.8 vs 2）不强制：1.1 倍的最近邻放大会把笔画
+    // 捏得粗细不匀，这点差异交给浏览器双线性反而更干净。
+    this.canvas.style.imageRendering = this.dpr < native * 0.9 ? 'pixelated' : 'auto'
 
     const { cellW: cssCellW, cellH: cssCellH } = measureCell(this.densityPx())
     const buf0 = this.renderer.getDrawingBufferSize(new THREE.Vector2())
@@ -537,6 +616,14 @@ export class AnemoiEngine {
     this.U.uAspect.value = w / Math.max(1, h)
 
     this.cellRT.setSize(cols, rows)
+    // 背景层：绘制缓冲的 1/2 尺寸（片元数 1/4）。尺寸一改内容就作废，标脏重画
+    const bgSize = new THREE.Vector2(
+      Math.max(1, Math.round(buf0.x * BG_SCALE)),
+      Math.max(1, Math.round(buf0.y * BG_SCALE)),
+    )
+    this.bgRT.setSize(bgSize.x, bgSize.y)
+    this.bg.setSize(bgSize)
+    this._bgDirty = true
     this.field.rebuild(this.grid)
     this.entities.init(this.grid)
     this.ensureAtlas(cellPxW, cellPxH)
@@ -560,6 +647,8 @@ export class AnemoiEngine {
 
   setSeason(key: string) {
     if (!isSeasonKey(key) || key === this.seasonKey) return
+    // 换季要淡入 1.2s：暂停时循环是停的，这里必须把帧排上，否则会卡在半途
+    this._kick()
     // 从当下这张调色板淡入新季节，而不是直接换掉
     this._prevSeason = this.seasonKey
     this._seasonT = 0
@@ -571,11 +660,26 @@ export class AnemoiEngine {
   /** 光影模式：auto 跟真实时间、manual 跟滑块、其余是固定挡位 */
   setLightMode(mode: LightSetting) {
     this.lightMode = mode
+    // 时刻会自己滑向新目标（见 updateLighting），暂停时也要让它走完
+    this._kick()
   }
 
   /** 手动模式下的时刻（0..24 小数） */
   setHour(hour: number) {
     this.manualHour = Math.min(24, Math.max(0, hour))
+    this._kick()
+  }
+
+  /**
+   * 光影是否已经到位（时刻收敛 + 换季淡入结束）。
+   * 暂停时得靠它决定「还要不要再画」：时刻还在缓动的帧与上一帧不一样，
+   * 不能当成静止画面跳过。
+   */
+  private lightingSettled(): boolean {
+    if (this._seasonT < 1) return false
+    let d = this._targetHour - this.hour
+    d = (((d + 12) % 24) + 24) % 24 - 12
+    return Math.abs(d) < 0.002
   }
 
   applyGlyphs() {
@@ -596,7 +700,8 @@ export class AnemoiEngine {
 
   applyPaletteUniforms() {
     // 调色板 / 曝光变化会改到画面，暂停时也要放行这一帧
-    this._dirty = true
+    this._bgDirty = true
+    this._touch()
     const raw = this.palette
     // 天体高度带动的曝光：只调制「受光量」，不改色相
     const lift = this.exposure
@@ -712,9 +817,14 @@ export class AnemoiEngine {
     if (Math.abs(delta) < 1e-4) this.hour = ((this._targetHour % 24) + 24) % 24
     else this.hour = (((this.hour + delta * (1 - Math.exp(-d * rate))) % 24) + 24) % 24
 
-    // 调色板直接由时刻算出；只有时刻变了或季节在淡入时才重算
+    // 调色板直接由时刻算出。
+    // 注意：auto 模式下时刻每帧都在动一点点（真实时间 1 分钟才让它变 1/60 h），
+    // 以前是「只要变了就重算整张调色板」——每帧几十次 mixColor 返回新数组，
+    // 30fps 下就是每秒几千个小对象（GC 抖动，白白唤醒 CPU）。
+    // 现在按 PALETTE_STEP 量化重算：1/60 hl 的色差肉眼看不出来，手动拖滑块则逐帧跟手。
     let dirty = false
-    if (this.hour !== this._paletteHour || this._seasonT < 1) {
+    const step = this.lightMode === 'manual' ? 0 : PALETTE_STEP
+    if (Math.abs(this.hour - this._paletteHour) > step || this._seasonT < 1) {
       this._paletteHour = this.hour
       const lit = lightAt(this.hour)
       if (this._seasonT < 1) {
@@ -783,18 +893,20 @@ export class AnemoiEngine {
 
   setWindSpeed(v: number) {
     this.windSpeed = v
-    this._dirty = true
+    this._kick()
   }
 
   setWaveAmp(v: number) {
     this.waveAmp = v
-    this._dirty = true
+    this._kick()
   }
 
   setDensity(fontSize: number) {
     if (fontSize === this.fontSize) return
     this.fontSize = fontSize
     this.resize()
+    // 这是人在面板上拖滑杆：从省电档里醒过来
+    this._kick()
   }
 
   /**
@@ -810,7 +922,7 @@ export class AnemoiEngine {
   /** 镜头畸变：0 = 不变；>0 凹（地平线弯成 ∪），<0 凸（弯成 ∩）；只弯竖直方向，不动竖边 */
   setLens(v: number) {
     this.ascii.uniforms.uLens.value = Math.max(-0.6, Math.min(0.6, v))
-    this._dirty = true
+    this._kick()
   }
 
   /**
@@ -819,21 +931,22 @@ export class AnemoiEngine {
    * 而不是 2.5 帧一次那种忽快忽慢的节奏。
    */
   setFpsCap(cap: number) {
-    const before = this.timerMode()
     this.fpsCap = Math.max(0, cap || 0)
-    this.applyFrameGate()
-    // 驱动方式换了（rAF ⇄ 定时器）就换掉已经排上的回调：
-    // 时间基准也一起重置，别让 rAF 的时间戳和定时器混着算出一大段 dt
-    if (this.timerMode() !== before && this._wantRun) {
-      this.cancelHandles()
-      this.lastTs = 0
-      this._lastRender = 0
-      // 重新测刷新率：定时器模式下探针不跑，回到 rAF 时要重新对齐
-      this._probeStart = 0
-      this._probeFrames = 0
-      this._dirty = true
-      this.arm()
-    }
+    this._applyCap()
+  }
+
+  /**
+   * 省电（设置里的「省电」）：连续 idleAfter 秒没有指针交互就把帧率压到 IDLE_FPS。
+   * 壁纸几乎永远没人碰，这一档才是真正长期生效的帧率。
+   */
+  setPowerSave(on: boolean) {
+    const next = !!on
+    if (next === this.powerSave) return
+    this.powerSave = next
+    // 关掉省电 = 立刻回到设置的帧率；打开则从现在重新计时
+    if (!next && this._idle) this._idle = false
+    this._lastInput = performance.now()
+    this._applyCap()
   }
 
   /**
@@ -844,7 +957,7 @@ export class AnemoiEngine {
    */
   setSpeed(speed: number) {
     this.speed = Number.isFinite(speed) ? Math.min(64, Math.max(0.05, speed)) : 1
-    this._dirty = true
+    this._kick()
   }
 
   /**
@@ -857,60 +970,129 @@ export class AnemoiEngine {
     if (Math.abs(next - this.maxDpr) < 1e-3) return
     this.maxDpr = next
     this.resize()
+    this._kick()
   }
 
   private applyFrameGate() {
-    if (!this.fpsCap || this.fpsCap >= this._refresh - 1) {
+    const cap = this.capNow()
+    if (!cap || cap >= this._refresh - 1) {
       this._frameInterval = 0
       return
     }
-    const divisor = Math.max(1, Math.ceil(this._refresh / this.fpsCap))
+    const divisor = Math.max(1, Math.ceil(this._refresh / cap))
     this._frameInterval = (1000 * divisor) / this._refresh
+  }
+
+  /** 当前真正生效的帧率上限：省电档会把 settings 里的上限再压一档 */
+  private capNow(): number {
+    if (!this.powerSave || !this._idle) return this.fpsCap
+    return this.fpsCap > 0 ? Math.min(this.fpsCap, IDLE_FPS) : IDLE_FPS
+  }
+
+  /**
+   * 帧率档位变了（设置 / 省电档切换）：重算限帧间隔，并换掉已经排上的回调。
+   * 驱动方式可能一起变（rAF ⇄ 定时器），时间基准也必须重置，
+   * 否则 rAF 的时间戳和定时器的时基混着算会得出一大段 dt。
+   */
+  private _applyCap() {
+    this.applyFrameGate()
+    this.cancelHandles()
+    this.lastTs = 0
+    this._lastRender = 0
+    // 重新测刷新率：定时器模式下探针不跑，回到 rAF 时要重新对齐
+    this._probeStart = 0
+    this._probeFrames = 0
+    this._dirty = true
+    this.arm()
+  }
+
+  /** 把帧排上（暂停时循环是停的，连 rAF 都不排） */
+  private _wake() {
+    // 正在这一帧里：循环本来就会继续，别重置时间基准、也别再排一个回调
+    if (this._inFrame) return
+    if (!this._wantRun || this._gpuLost) return
+    if (this.rafId || this._timer) return
+    this.lastTs = 0
+    this._lastRender = 0
+    this.arm()
+  }
+
+  /**
+   * 内部慢变量改了画面（天色、种子、尺寸…）：只标脏 + 把帧排上。
+   * 这类变化每帧 / 每分钟都可能自己发生，**不算「有人碰过」**，
+   * 否则省电档永远等不到 5 分钟。
+   */
+  private _touch() {
+    this._dirty = true
+    this._wake()
+  }
+
+  /**
+   * 有人动了（改设置、拖滑块、暂停切回来、点一下画面）：
+   * 先退出省电档、重新计时，再标脏唤醒。
+   */
+  private _kick() {
+    if (this._idle) {
+      this._idle = false
+      this._lastInput = performance.now()
+      this._applyCap()
+      return
+    }
+    this._touch()
+  }
+
+  /** 指针交互：退出省电档，重新计时 */
+  private _markInput() {
+    this._lastInput = performance.now()
+    this._kick()
   }
 
   setPaused(paused: boolean) {
     this.paused = paused
-    if (!paused) this.lastTs = 0
+    if (!paused) {
+      this.lastTs = 0
+      this._kick()
+    }
   }
 
   setShowTurbine(on: boolean) {
     this.showTurbine = !!on
-    this._dirty = true
+    this._kick()
   }
 
   /** 风机横向位置（0..1）：“要不要画”由 setShowTurbine 控制，这里只管摆在哪 */
   setTurbineX(x: number) {
     this.turbineX = Number.isFinite(x) ? clamp(x, 0, 1) : TURBINE_X
-    this._dirty = true
+    this._kick()
   }
 
   setShowHouse(on: boolean) {
     this.showHouse = !!on
-    this._dirty = true
+    this._kick()
   }
 
   /** 木屋的灯开不开：点房子就是切这个开关（关掉后夜里玻璃也是冷的） */
   setHouseLights(on: boolean) {
     this.houseLights = !!on
-    this._dirty = true
+    this._kick()
   }
 
   /** 风车转不转：点风车就是切这个开关（停转时叶片冻在当下角度） */
   setTurbineSpin(on: boolean) {
     this.turbineSpin = !!on
-    this._dirty = true
+    this._kick()
   }
 
   /** 烟囱冒不冒烟：点烟囱就是切这个开关 */
   setShowSmoke(on: boolean) {
     this.showSmoke = !!on
-    this._dirty = true
+    this._kick()
   }
 
   /** 木屋横向位置（0..1）：“要不要画”由 setShowHouse 控制，这里只管摆在哪 */
   setHouseX(x: number) {
     this.houseX = Number.isFinite(x) ? clamp(x, 0, 1) : HOUSE_X
-    this._dirty = true
+    this._kick()
   }
 
   /** 地平线在屏幕上的实际占比（按格子取整后的值；布局还没算出来时退回设置值） */
@@ -929,7 +1111,7 @@ export class AnemoiEngine {
     const { cols, rows, horizonRow } = this.grid
     const row = Math.round(rows * next)
     if (row === horizonRow) {
-      this._dirty = true
+      this._kick()
       return
     }
     this.grid = { cols, rows, horizonRow: row }
@@ -939,14 +1121,17 @@ export class AnemoiEngine {
     this.entities.init(this.grid)
     // 背景渐变的分层位置也要跟着重推（色标位置由地平线算）
     this.applyPaletteUniforms()
+    // 拖滑杆是人：从省电档里醒过来
+    this._kick()
   }
 
   setCelestial(mode: CelestialMode) {
     this.celestial = mode || 'auto'
-    this._dirty = true
+    this._kick()
   }
 
   pointerMove(nx: number, ny: number) {
+    this._markInput()
     if (this.pointer.x >= 0) {
       this.pointer.vx = nx - this.pointer.x
       const speed = Math.hypot(this.pointer.vx, ny - this.pointer.y)
@@ -957,7 +1142,7 @@ export class AnemoiEngine {
     this.pointer.x = nx
     this.pointer.y = ny
     this.pointer.active = true
-    this._dirty = true
+    this._kick()
     // 悬在烟囱上给个手型：不然没人知道这里能点
     this.canvas.style.cursor =
       this.hitChimney(nx, ny) || this.hitTurbine(nx, ny) || this.hitHouse(nx, ny) ? 'pointer' : ''
@@ -966,7 +1151,7 @@ export class AnemoiEngine {
   pointerLeave() {
     this.pointer.active = false
     this.canvas.style.cursor = ''
-    this._dirty = true
+    this._kick()
   }
 
   /** 在某个热区里；热区本身已经带了几格的宽容边 */
@@ -991,10 +1176,11 @@ export class AnemoiEngine {
   }
 
   pointerDown(nx: number, ny: number) {
+    this._markInput()
     this.pointer.x = nx
     this.pointer.y = ny
     this.pointer.active = true
-    this._dirty = true
+    this._kick()
     // 点烟囱 / 风车只切开关，不溅涟漪：那一下是「操作」，不是「跟画面互动」
     if (this.hitChimney(nx, ny)) {
       this.onChimneyClick?.()
@@ -1051,19 +1237,22 @@ export class AnemoiEngine {
     // 恢复播放时先画一帧，即便当前是暂停状态（暂停期间可能整帧被跳过）
     this._dirty = true
     // 上下文丢失期间不能跑：renderer 已经不可用
-    if (this.rafId || this._timer || this._gpuLost) return
-    this.lastTs = 0
-    this._lastRender = 0
-    this.arm()
+    if (this._gpuLost) return
+    // 刚回到前台：省电档重新计时（离开很久不等于「一直没人碰过」）
+    this._lastInput = performance.now()
+    this._idle = false
+    this.cancelHandles()
+    this._applyCap()
   }
 
   /**
-   * 低帧率档（≤10fps）不再跟着垂直同步空转：改用定时器按需要的节奏唤醒，
+   * 低帧率档（≤ TIMER_FPS）不再跟着垂直同步空转：改用定时器按需要的节奏唤醒，
    * 两次唤醒之间浏览器可以真正空闲（rAF 每秒钟会醒 60~144 次，只为立刻 return）。
    * 高帧率仍走 rAF，能对齐垂直同步，不会因为定时器漂移而抖动。
    */
   private timerMode(): boolean {
-    return this.fpsCap > 0 && this.fpsCap <= 10
+    const cap = this.capNow()
+    return cap > 0 && cap <= TIMER_FPS
   }
 
   private cancelHandles() {
@@ -1076,12 +1265,14 @@ export class AnemoiEngine {
   /** 排下一帧：rAF 与定时器二选一 */
   private arm() {
     if (!this._wantRun || this._gpuLost) return
+    // 已经排上了就不重复排：帧循环只应该有一个在飞的回调
+    if (this.rafId || this._timer) return
     if (this.timerMode()) {
       // 定时器模式不再吸附到刷新率的整数分之一：直接按请求的帧率走
       this._timer = window.setTimeout(() => {
         this._timer = 0
         this.frameStep(performance.now())
-      }, Math.max(16, 1000 / this.fpsCap))
+      }, Math.max(16, 1000 / Math.max(1, this.capNow())))
       return
     }
     this.rafId = requestAnimationFrame((ts) => {
@@ -1090,9 +1281,32 @@ export class AnemoiEngine {
     })
   }
 
+  /**
+   * 帧循环的一次回调。
+   * rAF / 定时器在被调用前就把句柄清掉了（rafId = 0 / _timer = 0），
+   * 所以「现在正处在一帧里」这件事必须单独标记：否则这一帧里任何一次
+   * _kick() 都会误以为循环停了，跟着重置时间基准（dt 恒为 0）、再排一个回调。
+   */
   private frameStep(ts: number) {
+    this._inFrame = true
+    try {
+      this.step(ts)
+    } finally {
+      this._inFrame = false
+    }
+  }
+
+  private step(ts: number) {
     // 上下文丢了就不要再调用 render：tick 里所有 uniform 写入都是无意义的
     if (this._gpuLost) return
+
+    // 省电档：长时间无人交互就降帧（只改帧率，不换驱动方式以外的任何东西）
+    if (this.powerSave && !this._idle && ts - this._lastInput > this.idleAfter * 1000) {
+      this._idle = true
+      // _applyCap 会重排回调（含 rAF ⇄ 定时器切换），所以这里直接返回
+      this._applyCap()
+      return
+    }
 
     if (this.timerMode()) {
       this.renderFrame(ts)
@@ -1118,6 +1332,15 @@ export class AnemoiEngine {
       if (!gated) this.renderFrame(ts)
     }
 
+    // 暂停且画面没有任何变化：干脆连下一帧都不排。
+    // 以前暂停只是“跳过 render”，rAF 仍每秒醒 60~144 次——那点 CPU 足够把
+    // 核显 / CPU 从深睡里拽出来，常驻壁纸一天下来不是小数目。
+    // 画面要动时，任何入口都会调 _kick() 重新起步。
+    if (this.paused && !this._dirty && this.lightingSettled()) {
+      this.cancelHandles()
+      return
+    }
+
     this.arm()
   }
 
@@ -1125,7 +1348,8 @@ export class AnemoiEngine {
     this._lastRender = ts
     if (!this.lastTs) this.lastTs = ts
     // dt 的上限要跟着帧率放开：5fps 下一帧就隔了 0.2s，卡在 0.05 会让动画只跑四分之一速
-    const maxDt = this.fpsCap > 0 ? Math.max(0.05, 1.5 / this.fpsCap) : 0.05
+    const cap = this.capNow()
+    const maxDt = cap > 0 ? Math.max(0.05, 1.5 / cap) : 0.05
     const dt = Math.min((ts - this.lastTs) / 1000, maxDt)
     this.lastTs = ts
     this.tick(dt)
@@ -1153,9 +1377,9 @@ export class AnemoiEngine {
     // 时刻 / 调色板 / 天体光影每帧推一次：光影是连续渐变的，随时刻一直走
     this.updateLighting(dt)
 
-    // 暂停且画面没有任何变化（没动鼠标、没拖滑块、换季淡入也结束了）：
+    // 暂停且画面没有任何变化（没动鼠标、没拖滑块、换季淡入也结束了、时刻也滑到位了）：
     // 这一帧与上一帧逐像素相同，连 render 都不必跑。所有会改变画面的入口都会置 _dirty
-    if (this.paused && !this._dirty) return
+    if (this.paused && !this._dirty && this.lightingSettled()) return
 
     this.pointer.vx *= 0.88
     // 阵风：风力的短时加成，草、风机、萤火会被一起推一把
@@ -1257,6 +1481,15 @@ export class AnemoiEngine {
     this.sprites.upload(this.frontList)
 
     const r = this.renderer
+
+    // 背景层（天色 + 天体柔光 + 云）：低分辨率 RT，按 BG_EVERY 分频重画。
+    // 这是整帧里唯一逐像素求噪声的地方，放到 1/2 分辨率 + 1/3 帧率就是 12 倍的像素账。
+    // 全屏 quad 自己铺满整张 RT，不靠 clear。
+    if (this.bgDue()) {
+      r.setRenderTarget(this.bgRT)
+      r.render(this.bg.scene, this.bg.camera)
+    }
+
     r.setRenderTarget(this.cellRT)
     r.setClearColor(0x000000, 1)
     r.clear(true, false, false)
@@ -1267,6 +1500,17 @@ export class AnemoiEngine {
 
     r.setRenderTarget(null)
     r.render(this.ascii.scene, this.ascii.camera)
+  }
+
+  /** 背景层这一帧要不要重画：标脏 / 暂停脏帧 / 每 BG_EVERY 帧一次 */
+  private bgDue(): boolean {
+    if (this._bgDirty || this.paused) {
+      this._bgDirty = false
+      this._bgCount = 0
+      return true
+    }
+    this._bgCount = (this._bgCount + 1) % BG_EVERY
+    return this._bgCount === 0
   }
 
   /** 把烟柱几何推给合成层。噪声域的相位跟着时间缓慢推进，烟才是往上翻的 */

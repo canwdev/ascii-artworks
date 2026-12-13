@@ -1,9 +1,12 @@
 // 合成层：整屏一次绘制。每个片元只做三件事——
 // 找到自己属于哪一格、查这一格该画哪个字形、按图集采样上色。
 // 原版这里是每帧 9.4k 次 fillText + 8k 次 shadowBlur 状态切换。
+//
+// 天色 / 云 / 天体柔光不在这里算：它们是逐像素噪声，已经在 background.ts 那张
+// 低分辨率 RT 里画好了（1/2 尺寸、1/3 帧率），这里只做一次双线性采样。
 
 import * as THREE from 'three'
-import { QUAD_VS, ASPECT, HASH, SKYGRAD, CLOUDS } from './glsl'
+import { QUAD_VS, ASPECT, HASH } from './glsl'
 import type { Atlas } from './atlas'
 import { MAX_GLOW_SOURCES } from './types'
 import type { Grid, UniformMap } from './types'
@@ -116,7 +119,7 @@ vec3 smokeOver(vec3 c, vec2 nv) {
 }`
 
 const ASCII_FS = /* glsl */ `
-uniform sampler2D tCells, tAtlas;
+uniform sampler2D tCells, tAtlas, tBg;
 uniform vec2 uCellPx, uGrid, uRes;
 uniform float uAtlasPitch, uAtlasPad, uTileW, uTileH;
 uniform float uDpr, uScan, uExposure, uLens;
@@ -125,9 +128,7 @@ uniform vec3 uVignette;
 varying vec2 vUv;
 
 ${ASPECT}
-${SKYGRAD}
 ${HASH}
-${CLOUDS}
 ${SMOKE}
 
 void main() {
@@ -176,7 +177,11 @@ void main() {
   // 用畸变后的坐标采样，云、天体柔光、地平线辉光才会跟着镜头一起弯。
   float nxPx = src.x / uRes.x;
   float nyPx = 1.0 - src.y / uRes.y;
-  vec3 bg = cloudOver(celestialGlowAt(skyGrad(vec2(nxPx, nyPx)), vec2(nxPx, nyPx)), vec2(nxPx, nyPx));
+  // 背景（天色 + 天体柔光 + 云）来自那张低分辨率 RT：双线性拉大，
+  // 采样点用畸变后的坐标，云与辉光才跟着镜头一起弯。
+  // 背景 RT 的 v 轴是 GL 的：v = 0 在画面**底**部（渲染目标的第一行），
+  // 而这里的 nyPx 是从上往下量的，所以要翻一下。
+  vec3 bg = texture(tBg, clamp(vec2(nxPx, 1.0 - nyPx), 0.0, 1.0)).rgb;
   vec3 col = mix(bg, clamp(texel.rgb, 0.0, 4.0), coverage);
   // 灯光的柔光先叠（它属于房子这一层），烟再压上来
   col = glowOver(col, vec2(nxPx, nyPx));
@@ -203,6 +208,7 @@ void main() {
 export interface AsciiUniforms extends UniformMap {
   tCells: { value: THREE.Texture | null }
   tAtlas: { value: THREE.Texture }
+  tBg: { value: THREE.Texture | null }
   uCellPx: { value: THREE.Vector2 }
   uRes: { value: THREE.Vector2 }
   uAtlasPitch: { value: number }
@@ -238,6 +244,7 @@ export interface AsciiPass {
   uniforms: AsciiUniforms
   setSize(res: THREE.Vector2, cellPx: THREE.Vector2, grid: Grid): void
   setSource(texture: THREE.Texture | null): void
+  setBackground(texture: THREE.Texture | null): void
   setAtlas(atlas: Atlas): void
 }
 
@@ -246,6 +253,7 @@ export function makeAsciiPass(U: UniformMap, atlas: Atlas): AsciiPass {
     ...U,
     tCells: { value: null },
     tAtlas: { value: atlas.texture },
+    tBg: { value: null },
     uCellPx: { value: new THREE.Vector2(1, 1) },
     uRes: { value: new THREE.Vector2(1, 1) },
     uAtlasPitch: { value: atlas.pitch },
@@ -299,6 +307,9 @@ export function makeAsciiPass(U: UniformMap, atlas: Atlas): AsciiPass {
     },
     setSource(texture) {
       uniforms.tCells.value = texture
+    },
+    setBackground(texture) {
+      uniforms.tBg.value = texture
     },
     setAtlas(next) {
       uniforms.tAtlas.value = next.texture

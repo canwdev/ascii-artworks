@@ -82,6 +82,9 @@ function apply(properties: WeProperties) {
   // 启用控制面板：只决定面板与贴边齿轮存不存在，不会主动把面板弹出来
   if (properties.hudEnabled) next.hudEnabled = toBool(properties.hudEnabled.value)
 
+  // 省电：无人操作一段时间后降帧（壁纸长期待在这一档）
+  if (properties.powerSave) next.powerSave = toBool(properties.powerSave.value)
+
   settings.value = next
 }
 
