@@ -149,17 +149,27 @@ float cloudNoise(vec2 p) {
 // 漂移量只能来自 uCloudDrift（一个累计量），不能写成 uTime × 风速：
 // 那样风速一变，整片云就按已经过去的时间倍数瞬移出去（阵风一吹就是一屏）。
 // 天顶走满速、越靠地平线越慢：云按层错开走，纵深感就是这么来的。
+//
+// 远近两层必须是**两块各自刚性平移的场**，按高度交叉淡入。
+// 老写法是让同一个场按高度错速：drift = uCloudDrift * mix(1.0, 0.45, ph)，
+// 这在噪声域里是一次随高度线性变化的剪切，而剪切量 = 0.55 × 累计漂移，
+// 只增不减——跑上几个小时，上下两端的水平错位就攒到几十个格，
+// 云被斜着抹开，看起来就是「越跑越扁越拉越长」。
+// 现在错速只体现在两层各自的平移速度上，任何一层都不会被剪切。
 // x: 覆盖度 0..1，y: 云顶受光程度 -1..1
 vec2 cloudAt(vec2 nv) {
   float ph = smoothstep(0.0, CLOUD_RIM, nv.y);
-  float drift = uCloudDrift * mix(1.0, 0.45, ph);
-  vec2 cp = vec2((nv.x - drift) * 6.0, nv.y * 6.5) + uCloudSeed.xy;
-  float n = cloudNoise(cp);
-  float clump = smoothstep(0.36, 0.64, vnoise(vec2(cp.x * 0.35, cp.y * 0.45) + vec2(11.2, 4.4)));
+  vec2 uv = vec2(nv.x * 6.0, nv.y * 6.5) + uCloudSeed.xy;
+  vec2 cpNear = uv - vec2(uCloudDrift * 6.0, 0.0);      // 天顶这一侧：满速
+  vec2 cpFar = uv - vec2(uCloudDrift * 2.7, 0.0);       // 贴地平线：0.45 × 速度
+  float nNear = cloudNoise(cpNear);
+  // 远层只留一层噪声：它本来就被空气透视和地平线淡出洗得很淡，多出来的高频看不见
+  float n = mix(nNear, vnoise(cpFar), ph);
+  float clump = smoothstep(0.36, 0.64, vnoise(vec2(cpNear.x * 0.35, cpNear.y * 0.45) + vec2(11.2, 4.4)));
   float lo = 0.52 - uCloudSeed.z * 0.07;
   float cov = smoothstep(lo, lo + 0.10, n) * clump;
-  float nUp = cloudNoise(cp + vec2(0.0, 0.32));
-  return vec2(cov, clamp((n - nUp) * 2.5, -1.0, 1.0));
+  float nUp = cloudNoise(cpNear + vec2(0.0, 0.32));
+  return vec2(cov, clamp((nNear - nUp) * 2.5, -1.0, 1.0));
 }
 
 // 把云压进底色。只跑在天空那一条带上，下面的麦田和天上的星都不用付这个钱。
