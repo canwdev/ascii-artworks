@@ -98,8 +98,13 @@ function reshuffle() {
 
 watch(foreground, (on) => {
   if (!engine) return
-  if (on) engine.start()
-  else engine.stop()
+  if (on) {
+    // 回到前台先校准一次日期 / 季节（挂起一天后别等下一次 15s 轮询才换季）
+    now.value = new Date()
+    engine.start()
+  } else {
+    engine.stop()
+  }
 })
 
 watch(seasonKey, (v) => engine?.setSeason(v))

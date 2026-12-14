@@ -76,6 +76,16 @@ const MAX_HORIZON = 0.78
 const IDLE_AFTER_S = 300
 const IDLE_FPS = 5
 
+/**
+ * 帧间隔超过这个秒数就当作「中间被挂起过」（切后台、系统睡眠、被别的窗口遮住很久）。
+ * 挂起期间的时间不应该补播：回来时时刻 / 换季 / 曝光直接跳到当前状态，
+ * 否则自动光影会把过去一天的天色在几秒里快进一遍（调色板 + 背景 + 烟每帧重算）。
+ * 用墙上时间（Date.now）判断：睡眠期间 performance.now() 不一定会走。
+ */
+const LONG_GAP_S = 30
+/** 长间隔恢复后的一小段时间窗：期间迟到的换季回调也直接换，不播淡入 */
+const SNAP_WINDOW_MS = 2000
+
 /** 调色板重算的最小间隔（小时）：真实时间 1 分钟 = 1/60 h。见 updateLighting() */
 const PALETTE_STEP = 1 / 60
 
@@ -302,6 +312,12 @@ export class AnemoiEngine {
   private _idle: boolean
   /** 最后一次指针交互的时间戳（performance.now()，与 rAF / 定时器的时基一致） */
   private _lastInput: number
+  /** 上一帧 / 上次停止运行时的墙上时间（Date.now）：长间隔检测用，见 noteResume() */
+  private _lastActiveWall: number
+  /** 这一帧要直接跳到当前状态（长间隔后恢复），不播光影缓动 / 换季淡入 */
+  private _resync: boolean
+  /** 长间隔恢复后的时间窗截止（Date.now）：期间迟到的换季也直接换 */
+  private _snapUntil: number
   private _atlasKey!: string
   private _cleanup: () => void
   // 低频随机事件：流星 / 鸟群
@@ -374,6 +390,9 @@ export class AnemoiEngine {
     this.idleAfter = IDLE_AFTER_S
     this._idle = false
     this._lastInput = 0
+    this._lastActiveWall = 0
+    this._resync = false
+    this._snapUntil = 0
     this._inFrame = false
     this._bgDirty = true
     this._bgCount = 0
@@ -677,11 +696,17 @@ export class AnemoiEngine {
     if (!isSeasonKey(key) || key === this.seasonKey) return
     // 换季要淡入 1.2s：暂停时循环是停的，这里必须把帧排上，否则会卡在半途
     this._kick()
+    // 长间隔后回来（自动换季的回调迟到）：直接换掉，不播 1.2s 淡入
+    const snap = this._resync || Date.now() < this._snapUntil
     // 从当下这张调色板淡入新季节，而不是直接换掉
     this._prevSeason = this.seasonKey
-    this._seasonT = 0
+    this._seasonT = snap ? 1 : 0
     this.seasonKey = key
     this.season = SEASONS[key]
+    if (snap) {
+      this._resync = true
+      this._paletteHour = -1e9
+    }
     this.applyGlyphs()
   }
 
@@ -852,6 +877,9 @@ export class AnemoiEngine {
   // 光影是连续的：每帧按当前时刻算一次目标调色板，再缓动过去。
   updateLighting(dt: number) {
     const d = Math.max(dt, 0)
+    // 这一帧是不是「挂起很久之后的第一帧」：消费掉标记，整段光影都直接对齐当前时刻
+    const resync = this._resync
+    this._resync = false
     // 每天重算一次日出 / 日落：所有关键帧都是按它们铺出来的
     this.syncDay()
 
@@ -871,8 +899,15 @@ export class AnemoiEngine {
     delta = (((delta + 12) % 24) + 24) % 24 - 12
     // 手动拖滑块要跟手（τ ≈ 0.12s），切挡位 / 跨昼夜时慢一点（τ ≈ 0.55s）
     const rate = this.lightMode === 'manual' ? 8 : 1.8
-    if (Math.abs(delta) < 1e-4) this.hour = ((this._targetHour % 24) + 24) % 24
+    // 长间隔后恢复（切后台 / 睡眠一天）：直接跳到现在，不把这一天的天色变化快进一遍
+    if (resync || Math.abs(delta) < 1e-4) this.hour = ((this._targetHour % 24) + 24) % 24
     else this.hour = (((this.hour + delta * (1 - Math.exp(-d * rate))) % 24) + 24) % 24
+
+    // 恢复时顺带把换季淡入与低频事件也收干净：不要一回来就播一段换季 / 立刻放一群鸟
+    if (resync) {
+      this._seasonT = 1
+      this._eventTimer = range(this._evRng, 25, 85)
+    }
 
     // 调色板直接由时刻算出。
     // 注意：auto 模式下时刻每帧都在动一点点（真实时间 1 分钟才让它变 1/60 h），
@@ -881,7 +916,7 @@ export class AnemoiEngine {
     // 现在按 PALETTE_STEP 量化重算：1/60 hl 的色差肉眼看不出来，手动拖滑块则逐帧跟手。
     let dirty = false
     const step = this.lightMode === 'manual' ? 0 : PALETTE_STEP
-    if (Math.abs(this.hour - this._paletteHour) > step || this._seasonT < 1) {
+    if (resync || Math.abs(this.hour - this._paletteHour) > step || this._seasonT < 1) {
       this._paletteHour = this.hour
       const lit = lightAt(this.hour, this._frames)
       if (this._seasonT < 1) {
@@ -905,7 +940,8 @@ export class AnemoiEngine {
     const dim = arc.visible ? 1 : CELESTIAL_OFF_DIM
     const targetExposure = lerp(1, base + (peak - base) * arc.height, dim)
     const targetGlow = (arc.isSun ? 1.1 : 0.9) * dim
-    const k = 1 - Math.exp(-d * 1.8)
+    // 恢复时曝光 / 柔光也直接到位，不再补一段 2s 的亮度缓动
+    const k = resync ? 1 : 1 - Math.exp(-d * 1.8)
     this.exposure += (targetExposure - this.exposure) * k
     this.glowAmt += (targetGlow - this.glowAmt) * k
     this.U.uCelestial.value.set(arc.x, arc.y, this.glowAmt)
@@ -1073,12 +1109,28 @@ export class AnemoiEngine {
     this.arm()
   }
 
+  /** 距上一帧 / 上次停下的墙上时间间隔（毫秒）；还没跑过时返回 0 */
+  private awayMs(): number {
+    return this._lastActiveWall > 0 ? Math.max(0, Date.now() - this._lastActiveWall) : 0
+  }
+
+  /**
+   * 中间被挂起过（切后台 / 睡眠 / 被遮住很久）：标一个「直接切到当前状态」，
+   * 回来第一帧不补播挂起期间的时间。
+   */
+  private noteResume() {
+    if (this.awayMs() <= LONG_GAP_S * 1000) return
+    this._resync = true
+    this._snapUntil = Date.now() + SNAP_WINDOW_MS
+  }
+
   /** 把帧排上（暂停时循环是停的，连 rAF 都不排） */
   private _wake() {
     // 正在这一帧里：循环本来就会继续，别重置时间基准、也别再排一个回调
     if (this._inFrame) return
     if (!this._wantRun || this._gpuLost) return
     if (this.rafId || this._timer) return
+    this.noteResume()
     this.lastTs = 0
     this._lastRender = 0
     this.arm()
@@ -1307,6 +1359,8 @@ export class AnemoiEngine {
     this._wantRun = true
     // 恢复播放时先画一帧，即便当前是暂停状态（暂停期间可能整帧被跳过）
     this._dirty = true
+    // 离开很久再回来：不补播挂起期间的光影 / 换季 / 事件，直接对齐当前状态
+    this.noteResume()
     // 上下文丢失期间不能跑：renderer 已经不可用
     if (this._gpuLost) return
     // 刚回到前台：省电档重新计时（离开很久不等于「一直没人碰过」）
@@ -1416,6 +1470,9 @@ export class AnemoiEngine {
   }
 
   private renderFrame(ts: number) {
+    // 不经过 stop/start 的挂起（Wallpaper Engine 遮挡停 rAF、系统睡眠）也在这里兜住
+    this.noteResume()
+    this._lastActiveWall = Date.now()
     this._lastRender = ts
     if (!this.lastTs) this.lastTs = ts
     // dt 的上限要跟着帧率放开：5fps 下一帧就隔了 0.2s，卡在 0.05 会让动画只跑四分之一速
@@ -1430,6 +1487,7 @@ export class AnemoiEngine {
     this._wantRun = false
     this.cancelHandles()
     this._lastRender = 0
+    this._lastActiveWall = Date.now()
   }
 
   dispose() {
