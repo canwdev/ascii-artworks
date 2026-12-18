@@ -3,6 +3,8 @@
 
 import { useStorage } from '@vueuse/core'
 import { HOUSE_X, TURBINE_X } from '../render/framing'
+import { CRT_TUNING_DEFAULTS } from '../render/crt'
+import type { CrtTuning } from '../render/crt'
 import type { LightKey, SeasonKey } from './palette'
 import { DEFAULT_PLACE } from './solar'
 
@@ -34,6 +36,8 @@ export interface Settings {
   waveAmp: number
   fontSize: number // 字符字号（px）：越大格子越少、画面越疏；面板里的「密度」滑杆是反着标度的
   lens: number // 镜头畸变：0 = 不变形，>0 凹（地平线 ∪）、<0 凸（地平线 ∩）
+  crt: boolean // CRT 滤镜：桶形畸变 / 色散 / 噪点 / 回扫横纹等，默认关闭
+  crtTune: CrtTuning // CRT 详细参数统一收在这个对象里，方便整体移除或升级
   paused: boolean
   hudEnabled: boolean // 是否启用控制面板：关掉 = 面板和贴边齿轮都不存在（WE 属性「启用控制面板」）
   hidden: boolean // 面板当前是否收起成贴边齿轮；网页与 WE 默认都先显示齿轮
@@ -63,6 +67,8 @@ export const DEFAULT_SETTINGS: Settings = {
   waveAmp: 1.1,
   fontSize: 14,
   lens: 0,
+  crt: false,
+  crtTune: { ...CRT_TUNING_DEFAULTS },
   paused: false,
   hudEnabled: true,
   hidden: true,
@@ -81,9 +87,12 @@ export const DEFAULT_SETTINGS: Settings = {
   fabPos: null,
 }
 
-export const settings = useStorage<Settings>(STORAGE_KEY, { ...DEFAULT_SETTINGS }, localStorage, {
-  mergeDefaults: true,
-})
+export const settings = useStorage<Settings>(
+  STORAGE_KEY,
+  { ...DEFAULT_SETTINGS, crtTune: { ...CRT_TUNING_DEFAULTS } },
+  localStorage,
+  { mergeDefaults: true },
+)
 
 /**
  * 恢复默认设置：保留面板 / 贴边图标的位置与当前的展开状态
@@ -92,7 +101,14 @@ export const settings = useStorage<Settings>(STORAGE_KEY, { ...DEFAULT_SETTINGS 
  */
 export function resetSettings() {
   const { panelPos, fabPos, hidden, hudEnabled } = settings.value
-  settings.value = { ...DEFAULT_SETTINGS, panelPos, fabPos, hidden, hudEnabled }
+  settings.value = {
+    ...DEFAULT_SETTINGS,
+    crtTune: { ...CRT_TUNING_DEFAULTS },
+    panelPos,
+    fabPos,
+    hidden,
+    hudEnabled,
+  }
 }
 
 // 首次运行时，尽量继承原版留下的季节 / 光影 / 滑杆

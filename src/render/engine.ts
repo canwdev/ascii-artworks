@@ -14,6 +14,8 @@ import { makeAsciiPass } from './ascii'
 import type { AsciiPass } from './ascii'
 import { makeBackground, BG_SCALE, BG_EVERY } from './background'
 import type { BackgroundPass } from './background'
+import { makeCrtPass } from './crt'
+import type { CrtPass, CrtTuning } from './crt'
 import { autoDpr } from './budget'
 import { createEntities, celestialArc } from './entities'
 import { MAX_RIPPLES } from './glsl'
@@ -207,6 +209,7 @@ export class AnemoiEngine {
   sprites!: SpriteLayer
   ascii!: AsciiPass
   bg!: BackgroundPass
+  crt!: CrtPass
   cellRT!: THREE.WebGLRenderTarget
   /** 天色 + 云 + 天体柔光：低分辨率 RT，按 BG_EVERY 分频重画（见 background.ts） */
   bgRT!: THREE.WebGLRenderTarget
@@ -459,6 +462,7 @@ export class AnemoiEngine {
     // 旧上下文已经失效，dispose 只是把 three 那边的引用和监听清掉
     if (this.cellRT) this.cellRT.dispose()
     if (this.bgRT) this.bgRT.dispose()
+    if (this.crt) this.crt.dispose()
     if (this.atlas) this.atlas.texture.dispose()
     if (this.renderer) this.renderer.dispose()
 
@@ -506,6 +510,7 @@ export class AnemoiEngine {
     this.sprites = makeSprites(this.U)
     this.ascii = makeAsciiPass(this.U, this.atlas)
     this.bg = makeBackground(this.U)
+    this.crt = makeCrtPass(this.U)
 
     this.cellRT = new THREE.WebGLRenderTarget(1, 1, {
       type: THREE.HalfFloatType,
@@ -676,7 +681,7 @@ export class AnemoiEngine {
     this.ensureAtlas(cellPxW, cellPxH)
 
     this.ascii.setSize(buf0, new THREE.Vector2(cellPxW, cellPxH), this.grid)
-    this.ascii.uniforms.uDpr.value = this.dpr
+    this.crt.setSize(buf0, this.dpr)
   }
 
   /* ---------------- 调色板 ---------------- */
@@ -828,9 +833,6 @@ export class AnemoiEngine {
     this.U.uWindMul.value = p.windMul
     this.U.uAmpMul.value = p.ampMul
     this.U.uStiff.value = p.stiffness
-
-    const scan = p.lightBoost > 0.45 ? 0.97 : p.lightBoost > 0 ? 0.95 : 0.86
-    this.ascii.uniforms.uScan.value = scan
 
     // 光照滤镜：暗部往天光偏、亮部往直射光偏。
     // 色温就直接取自当前调色板——太阳高度、季节、天气一变，滤镜自己跟着变。
@@ -1039,6 +1041,18 @@ export class AnemoiEngine {
   /** 镜头畸变：0 = 不变；>0 凹（地平线弯成 ∪），<0 凸（弯成 ∩）；只弯竖直方向，不动竖边 */
   setLens(v: number) {
     this.ascii.uniforms.uLens.value = Math.max(-0.6, Math.min(0.6, v))
+    this._kick()
+  }
+
+  /** CRT 滤镜总开关：默认关闭 */
+  setCrt(on: boolean) {
+    this.crt.setEnabled(!!on)
+    this._kick()
+  }
+
+  /** CRT 详细参数：逐项写进 CRT uniform（由 settings.crtTune 持久化托管） */
+  setCrtTuning(tuning: Partial<CrtTuning>) {
+    this.crt.setTuning(tuning)
     this._kick()
   }
 
@@ -1635,8 +1649,13 @@ export class AnemoiEngine {
     r.render(this.field.scene, this.field.camera)
     r.render(this.sprites.scene, this.sprites.camera)
 
-    r.setRenderTarget(null)
-    r.render(this.ascii.scene, this.ascii.camera)
+    if (this.crt.enabled) {
+      // CRT 开启：ASCII 先渲进 RT，再走 Bloom + CRT 后期
+      this.crt.render(r, this.ascii.scene, this.ascii.camera)
+    } else {
+      r.setRenderTarget(null)
+      r.render(this.ascii.scene, this.ascii.camera)
+    }
   }
 
   /** 背景层这一帧要不要重画：标脏 / 暂停脏帧 / 每 BG_EVERY 帧一次 */

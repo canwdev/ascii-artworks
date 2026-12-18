@@ -122,7 +122,7 @@ const ASCII_FS = /* glsl */ `
 uniform sampler2D tCells, tAtlas, tBg;
 uniform vec2 uCellPx, uGrid, uRes;
 uniform float uAtlasPitch, uAtlasPad, uTileW, uTileH;
-uniform float uDpr, uScan, uExposure, uLens;
+uniform float uExposure, uLens;
 uniform vec3 uVignette;
 
 varying vec2 vUv;
@@ -130,6 +130,28 @@ varying vec2 vUv;
 ${ASPECT}
 ${HASH}
 ${SMOKE}
+
+// 在给定的设备像素坐标上取「底色 + 字形」的合成色（不含灯 / 烟 / 后期）。
+vec3 sceneAt(vec2 src) {
+  ivec2 cellSize = ivec2(int(uCellPx.x), int(uCellPx.y));
+  ivec2 sp = ivec2(floor(src));
+  ivec2 cellI = clamp(sp / cellSize, ivec2(0), ivec2(uGrid) - 1);
+  ivec2 localI = clamp(sp - cellI * cellSize, ivec2(0), cellSize - 1);
+
+  vec2 cellUv = (vec2(cellI) + 0.5) / uGrid;
+  vec4 texel = texture(tCells, cellUv);
+
+  int idx = int(texel.a * 255.0 + 0.5);
+  int ax = idx * int(uAtlasPitch) + int(uAtlasPad) + localI.x;
+  int ay = int(uAtlasPad) + localI.y;
+  float coverage = texelFetch(tAtlas, ivec2(ax, ay), 0).a;
+
+  float nxPx = src.x / uRes.x;
+  float nyPx = 1.0 - src.y / uRes.y;
+  // 背景 RT 的 v 轴是 GL 的：v = 0 在画面底部，和这里的 nyPx 相反，要翻一下。
+  vec3 bg = texture(tBg, clamp(vec2(nxPx, 1.0 - nyPx), 0.0, 1.0)).rgb;
+  return mix(bg, clamp(texel.rgb, 0.0, 4.0), coverage);
+}
 
 void main() {
   // 镜头畸变：只沿竖直方向缩放，横坐标一个像素不动 —— 竖边永远笔直，
@@ -155,34 +177,11 @@ void main() {
   // 不做任何过滤——这样字形和浏览器直接 fillText 一样锐利。
   // 畸变只改「取哪一格 / 格内哪个像素」，格内偏移仍是整数，
   // 所以字不会发虚，只是靠边的那几列会被竖直拉长一点。
-  ivec2 cellSize = ivec2(int(uCellPx.x), int(uCellPx.y));
-  ivec2 sp = ivec2(floor(src));
-  ivec2 cellI = clamp(sp / cellSize, ivec2(0), ivec2(uGrid) - 1);
-  ivec2 localI = clamp(sp - cellI * cellSize, ivec2(0), cellSize - 1);
+  vec3 col = sceneAt(src);
 
-  vec2 cellUv = (vec2(cellI) + 0.5) / uGrid;
-  vec4 texel = texture(tCells, cellUv);
-
-  int idx = int(texel.a * 255.0 + 0.5);
-  int ax = idx * int(uAtlasPitch) + int(uAtlasPad) + localI.x;
-  int ay = int(uAtlasPad) + localI.y;
-  float coverage = texelFetch(tAtlas, ivec2(ax, ay), 0).a;
-
-  // 底色永远是那张竖直渐变（相当于原版每帧铺满的 fillRect），
-  // 字符只是压在它上面的笔画——这样远处稀疏的麦秆才会透出底色。
-  float row = uGrid.y - 1.0 - float(cellI.y);
-  float ny = (row + 0.5) / uGrid.y;
-  // 云体与天体柔光要按像素算，不能按格子算：格子层的 alpha 只能存字形序号，
-  // 装不下「云有多厚」；这里用像素坐标才能出柔和的云，否则一整格就是一色块。
-  // 用畸变后的坐标采样，云、天体柔光、地平线辉光才会跟着镜头一起弯。
+  // 云、天体柔光、烟都按畸变后的屏幕坐标算，才会跟着镜头一起动。
   float nxPx = src.x / uRes.x;
   float nyPx = 1.0 - src.y / uRes.y;
-  // 背景（天色 + 天体柔光 + 云）来自那张低分辨率 RT：双线性拉大，
-  // 采样点用畸变后的坐标，云与辉光才跟着镜头一起弯。
-  // 背景 RT 的 v 轴是 GL 的：v = 0 在画面**底**部（渲染目标的第一行），
-  // 而这里的 nyPx 是从上往下量的，所以要翻一下。
-  vec3 bg = texture(tBg, clamp(vec2(nxPx, 1.0 - nyPx), 0.0, 1.0)).rgb;
-  vec3 col = mix(bg, clamp(texel.rgb, 0.0, 4.0), coverage);
   // 灯光的柔光先叠（它属于房子这一层），烟再压上来
   col = glowOver(col, vec2(nxPx, nyPx));
   // 烟在最后叠：它是在房子前面往天上飘的一团软东西，不该被字形压住
@@ -195,12 +194,8 @@ void main() {
   // 天体高度带动的整体曝光：日出 / 日落压暗，正午与月上中天最亮
   col *= uExposure;
 
-  // 光照滤镜放在曝光之后、扫描线之前：整幅画统一吃一次天光 / 直射光的染色
+  // 光照滤镜放在最后：整幅画统一吃一次天光 / 直射光的染色
   col = gradeOver(col);
-
-  // CRT 扫描线：每 3 个 CSS 像素压一条（原版是 360 次 fillRect）
-  float line = mod(floor(gl_FragCoord.y / uDpr), 3.0);
-  if (line < 1.0) col *= uScan;
 
   gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }`
@@ -215,8 +210,6 @@ export interface AsciiUniforms extends UniformMap {
   uAtlasPad: { value: number }
   uTileW: { value: number }
   uTileH: { value: number }
-  uDpr: { value: number }
-  uScan: { value: number }
   uLens: { value: number }
   uSmokeBase: { value: THREE.Vector2 }
   uSmokeLen: { value: number }
@@ -260,8 +253,6 @@ export function makeAsciiPass(U: UniformMap, atlas: Atlas): AsciiPass {
     uAtlasPad: { value: atlas.pad },
     uTileW: { value: atlas.tileW },
     uTileH: { value: atlas.tileH },
-    uDpr: { value: 1 },
-    uScan: { value: 0.92 },
     // 镜头畸变强度：>0 = 凹（碗形，地平线中间下沉），<0 = 凸（中间鼓起）
     uLens: { value: 0.16 },
     uSmokeBase: { value: new THREE.Vector2(0.5, 0.5) },

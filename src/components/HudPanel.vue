@@ -8,6 +8,8 @@ import { autoDpr as autoDprFor } from '../render/budget'
 import { SEASONS, LIGHTS, SEASON_KEYS, LIGHT_KEYS } from '../state/palette'
 import type { LightFrame, LightKey, SeasonKey } from '../state/palette'
 import { formatClock } from '../state/auto'
+import { CRT_TUNING_DEFAULTS } from '../render/crt'
+import type { CrtTuning } from '../render/crt'
 
 const props = defineProps<{
   seasonKey: SeasonKey // 已解析（自动模式下是当月季节）
@@ -18,6 +20,16 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{ hide: []; reshuffle: [] }>()
+
+// CRT 详细参数已并进 settings.crtTune，这里只负责重置为默认值
+const crtTuneDirty = computed(() => {
+  const cur = settings.value.crtTune
+  const base = CRT_TUNING_DEFAULTS
+  return (Object.keys(base) as (keyof CrtTuning)[]).some((k) => cur[k] !== base[k])
+})
+function resetCrtTune() {
+  settings.value.crtTune = { ...CRT_TUNING_DEFAULTS }
+}
 
 const REPO_URL = 'https://github.com/canwdev/ascii-artworks'
 
@@ -83,6 +95,7 @@ const dirty = computed(() => ({
   waveAmp: differs('waveAmp'),
   fontSize: differs('fontSize'),
   lens: differs('lens'),
+  crt: differs('crt'),
   showTurbine: differs('showTurbine'),
   turbineX: differs('turbineX'),
   showHouse: differs('showHouse'),
@@ -363,42 +376,6 @@ onMounted(() => {
       <ResetBtn :show="dirty.hour" label="时刻" @reset="resetKey('hour')" />
     </label>
 
-    <template v-if="autoLight">
-      <label class="field" title="纬度：决定昼长——越往北，冬天越短、夏天越长（默认取广东 22.54）">
-        <span>纬度</span>
-        <input
-          :value="settings.lat"
-          class="coord"
-          type="number"
-          inputmode="decimal"
-          min="-66"
-          max="66"
-          step="0.01"
-          aria-label="纬度（正 = 北纬）"
-          @input="onCoord('lat', -66, 66, $event)"
-          @blur="restoreCoord('lat', $event)"
-        />
-        <ResetBtn :show="dirty.lat" label="纬度" @reset="resetKey('lat')" />
-      </label>
-      <label class="field" title="经度：决定太阳正午落在钟点表的哪个时刻（东经 120° 是 UTC+8 的中央经线）">
-        <span>经度</span>
-        <input
-          :value="settings.lon"
-          class="coord"
-          type="number"
-          inputmode="decimal"
-          min="-180"
-          max="180"
-          step="0.01"
-          aria-label="经度（正 = 东经）"
-          @input="onCoord('lon', -180, 180, $event)"
-          @blur="restoreCoord('lon', $event)"
-        />
-        <ResetBtn :show="dirty.lon" label="经度" @reset="resetKey('lon')" />
-      </label>
-      <div class="sun">{{ sunText }}</div>
-    </template>
-
     <div class="sep"></div>
 
     <div class="row">
@@ -444,6 +421,75 @@ onMounted(() => {
       <ResetBtn :show="dirty.lens" label="镜头畸变" @reset="resetKey('lens')" />
     </label>
 
+    <div class="row">
+      <button
+        class="row-toggle"
+        type="button"
+        role="switch"
+        :aria-checked="settings.crt"
+        title="CRT 滤镜：桶形畸变 / 色散 / 噪点 / 回扫横纹"
+        @click="settings.crt = !settings.crt"
+      >
+        <span>CRT</span>
+        <span class="switch" :class="{ on: settings.crt }" aria-hidden="true"><i></i></span>
+      </button>
+      <ResetBtn :show="dirty.crt" label="CRT" @reset="resetKey('crt')" />
+    </div>
+
+    <details v-if="settings.crt" class="group">
+      <summary>CRT 参数</summary>
+      <div class="group-body">
+        <div class="row">
+          <button
+            class="row-toggle"
+            type="button"
+            role="switch"
+            :aria-checked="settings.crtTune.retrace"
+            @click="settings.crtTune.retrace = !settings.crtTune.retrace"
+          >
+            <span>回扫横纹</span>
+            <span class="switch" :class="{ on: settings.crtTune.retrace }" aria-hidden="true"><i></i></span>
+          </button>
+        </div>
+        <div class="row">
+          <button
+            class="row-toggle"
+            type="button"
+            role="switch"
+            :aria-checked="settings.crtTune.dotMask"
+            @click="settings.crtTune.dotMask = !settings.crtTune.dotMask"
+          >
+            <span>荧光荫罩</span>
+            <span class="switch" :class="{ on: settings.crtTune.dotMask }" aria-hidden="true"><i></i></span>
+          </button>
+        </div>
+        <label class="slider">
+          <span title="色散">色散</span>
+          <input v-model.number="settings.crtTune.aberration" type="range" min="0" max="0.005" step="0.0001" aria-label="色散" />
+        </label>
+        <label class="slider">
+          <span title="垂直抖动">抖动</span>
+          <input v-model.number="settings.crtTune.jitter" type="range" min="0" max="0.01" step="0.0005" aria-label="垂直抖动" />
+        </label>
+
+        <label class="slider">
+          <span title="去饱和">去饱和</span>
+          <input v-model.number="settings.crtTune.desat" type="range" min="0" max="1" step="0.01" aria-label="去饱和" />
+        </label>
+        <label class="slider">
+          <span title="对比度">对比</span>
+          <input v-model.number="settings.crtTune.contrast" type="range" min="0.5" max="1.5" step="0.01" aria-label="对比度" />
+        </label>
+        <label class="slider">
+          <span title="亮度">亮度</span>
+          <input v-model.number="settings.crtTune.brightness" type="range" min="0.5" max="1.5" step="0.01" aria-label="亮度" />
+        </label>
+        <button class="crt-reset" type="button" :disabled="!crtTuneDirty" @click="resetCrtTune">
+          恢复默认
+        </button>
+      </div>
+    </details>
+
     <div class="sep"></div>
 
     <div class="row">
@@ -460,19 +506,6 @@ onMounted(() => {
       <ResetBtn :show="dirty.showTurbine" label="风车" @reset="resetKey('showTurbine')" />
     </div>
 
-    <label v-if="settings.showTurbine" class="slider">
-      <span>位置</span>
-      <input
-        v-model.number="settings.turbineX"
-        type="range"
-        min="0.15"
-        max="0.9"
-        step="0.01"
-        aria-label="风车位置（左到右）"
-      />
-      <ResetBtn :show="dirty.turbineX" label="风车位置" @reset="resetKey('turbineX')" />
-    </label>
-
     <div class="row">
       <button
         class="row-toggle"
@@ -486,19 +519,6 @@ onMounted(() => {
       </button>
       <ResetBtn :show="dirty.showHouse" label="木屋" @reset="resetKey('showHouse')" />
     </div>
-
-    <label v-if="settings.showHouse" class="slider">
-      <span>位置</span>
-      <input
-        v-model.number="settings.houseX"
-        type="range"
-        min="0.08"
-        max="0.9"
-        step="0.01"
-        aria-label="木屋位置（左到右）"
-      />
-      <ResetBtn :show="dirty.houseX" label="木屋位置" @reset="resetKey('houseX')" />
-    </label>
 
     <div class="row">
       <button
@@ -529,25 +549,92 @@ onMounted(() => {
 
     <div class="sep"></div>
 
-    <label class="field" title="帧率上限：不限 = 跟随刷新率；其余吸附到刷新率的整数分之一，节奏才均匀。连续 5 分钟没人碰过画面会自动降到 5fps（省电），一动即恢复">
-      <span>帧率</span>
-      <span class="pick">
-        <select v-model="fpsPick" aria-label="帧率上限">
-          <option v-for="(label, i) in FPS_LABELS" :key="label" :value="String(i)">{{ label }}</option>
-        </select>
-      </span>
-      <ResetBtn :show="dirty.fpsCap" label="帧率" @reset="resetKey('fpsCap')" />
-    </label>
+    <details class="group">
+      <summary>高级设置</summary>
+      <div class="group-body">
+        <template v-if="autoLight">
+          <label class="field" title="纬度：决定昼长——越往北，冬天越短、夏天越长（默认取广东 22.54）">
+            <span>纬度</span>
+            <input
+              :value="settings.lat"
+              class="coord"
+              type="number"
+              inputmode="decimal"
+              min="-66"
+              max="66"
+              step="0.01"
+              aria-label="纬度（正 = 北纬）"
+              @input="onCoord('lat', -66, 66, $event)"
+              @blur="restoreCoord('lat', $event)"
+            />
+            <ResetBtn :show="dirty.lat" label="纬度" @reset="resetKey('lat')" />
+          </label>
+          <label class="field" title="经度：决定太阳正午落在钟点表的哪个时刻（东经 120° 是 UTC+8 的中央经线）">
+            <span>经度</span>
+            <input
+              :value="settings.lon"
+              class="coord"
+              type="number"
+              inputmode="decimal"
+              min="-180"
+              max="180"
+              step="0.01"
+              aria-label="经度（正 = 东经）"
+              @input="onCoord('lon', -180, 180, $event)"
+              @blur="restoreCoord('lon', $event)"
+            />
+            <ResetBtn :show="dirty.lon" label="经度" @reset="resetKey('lon')" />
+          </label>
+          <div class="sun">{{ sunText }}</div>
+        </template>
 
-    <label class="field" title="渲染精度：自动 = 跟随屏幕 DPR（封顶 2）；其余是绝对 DPR——高于屏幕原生就是超采样（更锐），低于就是降采样（更省 GPU）">
-      <span>精度</span>
-      <span class="pick">
-        <select v-model="dprPick" aria-label="渲染精度">
-          <option v-for="(label, i) in dprLabels" :key="label" :value="String(i)">{{ label }}</option>
-        </select>
-      </span>
-      <ResetBtn :show="dirty.maxDpr" label="渲染精度" @reset="resetKey('maxDpr')" />
-    </label>
+        <label v-if="settings.showTurbine" class="slider">
+          <span>风车</span>
+          <input
+            v-model.number="settings.turbineX"
+            type="range"
+            min="0.15"
+            max="0.9"
+            step="0.01"
+            aria-label="风车位置（左到右）"
+          />
+          <ResetBtn :show="dirty.turbineX" label="风车位置" @reset="resetKey('turbineX')" />
+        </label>
+
+        <label v-if="settings.showHouse" class="slider">
+          <span>木屋</span>
+          <input
+            v-model.number="settings.houseX"
+            type="range"
+            min="0.08"
+            max="0.9"
+            step="0.01"
+            aria-label="木屋位置（左到右）"
+          />
+          <ResetBtn :show="dirty.houseX" label="木屋位置" @reset="resetKey('houseX')" />
+        </label>
+
+        <label class="field" title="帧率上限：不限 = 跟随刷新率；其余吸附到刷新率的整数分之一，节奏才均匀。连续 5 分钟没人碰过画面会自动降到 5fps（省电），一动即恢复">
+          <span>帧率</span>
+          <span class="pick">
+            <select v-model="fpsPick" aria-label="帧率上限">
+              <option v-for="(label, i) in FPS_LABELS" :key="label" :value="String(i)">{{ label }}</option>
+            </select>
+          </span>
+          <ResetBtn :show="dirty.fpsCap" label="帧率" @reset="resetKey('fpsCap')" />
+        </label>
+
+        <label class="field" title="渲染精度：自动 = 跟随屏幕 DPR（封顶 2）；其余是绝对 DPR——高于屏幕原生就是超采样（更锐），低于就是降采样（更省 GPU）">
+          <span>精度</span>
+          <span class="pick">
+            <select v-model="dprPick" aria-label="渲染精度">
+              <option v-for="(label, i) in dprLabels" :key="label" :value="String(i)">{{ label }}</option>
+            </select>
+          </span>
+          <ResetBtn :show="dirty.maxDpr" label="渲染精度" @reset="resetKey('maxDpr')" />
+        </label>
+      </div>
+    </details>
 
     <div class="sep"></div>
 

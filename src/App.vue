@@ -65,6 +65,8 @@ onMounted(() => {
   eng.setHorizon(settings.value.horizon)
   eng.setCelestial(settings.value.celestial)
   eng.setLens(settings.value.lens)
+  eng.setCrt(settings.value.crt)
+  eng.setCrtTuning(settings.value.crtTune)
   eng.setMaxDpr(settings.value.maxDpr)
   eng.setFpsCap(settings.value.fpsCap)
   eng.start()
@@ -95,6 +97,7 @@ onUnmounted(() => {
 function reshuffle() {
   engine?.reshuffle()
 }
+
 
 watch(foreground, (on) => {
   if (!engine) return
@@ -175,6 +178,15 @@ watch(
 watch(
   () => settings.value.lens,
   (v) => engine?.setLens(v),
+)
+watch(
+  () => settings.value.crt,
+  (v) => engine?.setCrt(v),
+)
+watch(
+  () => settings.value.crtTune,
+  (v) => engine?.setCrtTuning(v),
+  { deep: true },
 )
 watch([() => settings.value.lat, () => settings.value.lon], ([lat, lon]) => engine?.setPlace(lat, lon))
 watch(
