@@ -130,6 +130,8 @@ function measureCell(fontSize: number): { cellW: number; cellH: number } {
 function makeUniforms(atlas: Atlas) {
   return {
     uTime: { value: 0 },
+    uWindDisp: { value: 0 },
+    uWindStiffDisp: { value: 0 },
     uGrid: { value: new THREE.Vector2(1, 1) },
     // 屏幕物理宽高比：云 / 天体柔光 / 涟漪都靠它把自己换算成圆（竖屏不再压扁）
     uAspect: { value: 16 / 9 },
@@ -334,6 +336,9 @@ export class AnemoiEngine {
   // 云的漂移：累计位移 + 低通过后的风速（云的惯性大，风变了要几秒才跟上）
   private _cloudDrift: number
   private _cloudWind: number
+  // 麦浪相位（∫ wind*windMul dt 与再乘 stiff 的一份）：不能拿 uTime*风速现算
+  private _windDisp: number
+  private _windStiffDisp: number
   // 草地稀疏度的种子扰动（秋季不该每屏都一样密）
   private _sparsityJitter: number
   // 光影：时刻自己缓动，调色板由时刻算出来；换季另有一套淡入
@@ -444,6 +449,8 @@ export class AnemoiEngine {
     this._windTimer = 0
     this._cloudDrift = 0
     this._cloudWind = 0
+    this._windDisp = 0
+    this._windStiffDisp = 0
     this._sparsityJitter = 1
 
     this.initGpu()
@@ -1528,6 +1535,13 @@ export class AnemoiEngine {
     // 自动风：先推进风，再取这一帧的 wind（缓动出来的值直接喂给草、风机、云、烟）
     this.updateWind(step)
     const wind = this.windSpeed
+    // 麦浪与阵风前沿的相位也按 dt 积分（含季节的 windMul / stiff）：
+    // 风变向时只是相位前进速度变号 / 变慢，不会像 uTime*风速 那样整片瞬移
+    const windScaled = wind * this.palette.windMul
+    this._windDisp += step * windScaled
+    this._windStiffDisp += step * windScaled * this.palette.stiffness
+    this.U.uWindDisp.value = this._windDisp
+    this.U.uWindStiffDisp.value = this._windStiffDisp
     this.updateEvents(step)
 
     // 云另算：先低通（云的惯性大，风变了要几秒才跟上），再积分位移

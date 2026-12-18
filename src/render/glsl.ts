@@ -70,6 +70,11 @@ export const MAX_RIPPLES = 12
 export const WIND = /* glsl */ `
 uniform float uTime;
 uniform float uWindSpeed;
+// 风场相位：CPU 侧逐帧按 dt 积分（∫ wind*windMul dt 与 ∫ wind*windMul*stiff dt）。
+// 不能写成 uTime * uWindSpeed：自动风一改风速，已经过去的时间会把整片麦田的
+// 相位整体平移 uTime * Δwind，田里就会「瞬移」/ 越跑越快，也和风车方向对不上。
+uniform float uWindDisp;
+uniform float uWindStiffDisp;
 uniform float uWaveAmp;
 uniform float uWindMul;
 uniform float uAmpMul;
@@ -113,8 +118,8 @@ float windGust(vec2 nv, float t) {
   if (calm <= 0.0) return 0.0;
   // 团块只当包络用，漂移速度与风向无关：风速一变不会像云那样整片瞬移
   float blob = vnoise(vec2(nv.x * 3.1 + t * 0.11, nv.y * 2.4 + 4.7));
-  // 前锋沿风向扫过，ws 的符号决定往哪边扫（与下面 w1 / w2 同一个约定）
-  float front = 0.5 + 0.5 * sin(nv.x * 6.2 - t * ws * uStiff * 3.4 + nv.y * 2.2);
+  // 前锋沿风向扫过：相位来自积分的 uWindStiffDisp，符号决定往哪边扫
+  float front = 0.5 + 0.5 * sin(nv.x * 6.2 - uWindStiffDisp * 3.4 + nv.y * 2.2);
   return smoothstep(0.45, 0.95, front * mix(0.55, 0.98, blob)) * calm;
 }
 
@@ -127,9 +132,9 @@ float windWaveG(vec2 nv, float t, float ring, float gust) {
   // 无风：草回到直立静止（指针推挤和涟漪仍然有效）
   // ws 的符号就是风向：正数向右吹，负数向左吹（时间项取负 ⇒ 波形反向行进）
   float calm = smoothstep(0.0, 0.06, abs(ws));
-  float n = (vnoise(vec2(nv.x * 5.2 - t * 0.55 * ws, nv.y * 3.8 + t * 0.18)) - 0.5) * 0.9;
-  float w1 = sin(nv.x * 10.5 - t * 2.1 * ws * uStiff + nv.y * 3.0);
-  float w2 = sin(nv.x * 19.5 - t * 3.2 * ws * uStiff - nv.y * 4.5) * 0.5;
+  float n = (vnoise(vec2(nv.x * 5.2 - uWindDisp * 0.55, nv.y * 3.8 + t * 0.18)) - 0.5) * 0.9;
+  float w1 = sin(nv.x * 10.5 - uWindStiffDisp * 2.1 + nv.y * 3.0);
+  float w2 = sin(nv.x * 19.5 - uWindStiffDisp * 3.2 - nv.y * 4.5) * 0.5;
   float wave = (n * 1.15 + w1 * 0.55 + w2 * 0.35) * amp * calm;
 
   if (uPointer.w > 0.5) {
