@@ -94,6 +94,22 @@ export const settings = useStorage<Settings>(
   { mergeDefaults: true },
 )
 
+// 旧版本存下来的 crtTune 可能缺字段或带已移除的字段：按当前默认值补齐并清理
+function normalizeCrtTune() {
+  const raw = settings.value.crtTune as Partial<CrtTuning> | undefined
+  const next: CrtTuning = { ...CRT_TUNING_DEFAULTS }
+  if (raw) {
+    for (const key of Object.keys(next) as (keyof CrtTuning)[]) {
+      const value = raw[key]
+      if (value !== undefined && typeof value === typeof next[key]) {
+        ;(next as unknown as Record<string, unknown>)[key] = value
+      }
+    }
+  }
+  settings.value.crtTune = next
+}
+normalizeCrtTune()
+
 /**
  * 恢复默认设置：保留面板 / 贴边图标的位置与当前的展开状态
  *（重置不应该顺手把面板收起来或挪回默认位置）。

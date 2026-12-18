@@ -444,23 +444,12 @@ onMounted(() => {
             class="row-toggle"
             type="button"
             role="switch"
-            :aria-checked="settings.crtTune.retrace"
-            @click="settings.crtTune.retrace = !settings.crtTune.retrace"
+            :aria-checked="settings.crtTune.signalLoss"
+            title="信号丢失（细密滚动干扰带）"
+            @click="settings.crtTune.signalLoss = !settings.crtTune.signalLoss"
           >
-            <span>回扫横纹</span>
-            <span class="switch" :class="{ on: settings.crtTune.retrace }" aria-hidden="true"><i></i></span>
-          </button>
-        </div>
-        <div class="row">
-          <button
-            class="row-toggle"
-            type="button"
-            role="switch"
-            :aria-checked="settings.crtTune.dotMask"
-            @click="settings.crtTune.dotMask = !settings.crtTune.dotMask"
-          >
-            <span>荧光荫罩</span>
-            <span class="switch" :class="{ on: settings.crtTune.dotMask }" aria-hidden="true"><i></i></span>
+            <span>信号丢失</span>
+            <span class="switch" :class="{ on: settings.crtTune.signalLoss }" aria-hidden="true"><i></i></span>
           </button>
         </div>
         <label class="slider">

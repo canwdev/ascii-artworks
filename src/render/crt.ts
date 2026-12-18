@@ -1,8 +1,8 @@
 // CRT 后期：单独一趟全屏合成，只在开关打开时参与渲染。
 //
 // 顺序：ASCII 合成先写进 sceneRT（全分辨率 RT），再抽出亮部做 1/4 分辨率 Bloom，
-// 最后合并 sceneRT + Bloom 并套上 CRT 后期（桶形畸变 / 色散 / 噪点 / 回扫横纹 /
-// RGB 荧光粉荫罩 / 去饱和 / 对比度 / 亮度 / 闪烁）。开关关闭时这一整段不跑，
+// 最后合并 sceneRT + Bloom 并套上 CRT 后期（桶形畸变 / 色散 / 噪点 / 信号丢失 /
+// 去饱和 / 对比度 / 亮度 / 闪烁）。开关关闭时这一整段不跑，
 // ASCII 仍然直接画到屏幕，不产生额外 RT 与采样开销。
 
 import * as THREE from 'three'
@@ -16,8 +16,7 @@ export const CRT_BLOOM_SCALE = 0.25
 export interface CrtTuning {
   aberration: number
   jitter: number
-  retrace: boolean
-  dotMask: boolean
+  signalLoss: boolean
   brightness: number
   contrast: number
   desat: number
@@ -26,8 +25,7 @@ export interface CrtTuning {
 export const CRT_TUNING_DEFAULTS: CrtTuning = {
   aberration: 0.0005,
   jitter: 0.001,
-  retrace: true,
-  dotMask: true,
+  signalLoss: true,
   brightness: 1.03,
   contrast: 1.0,
   desat: 0.2,
@@ -36,8 +34,7 @@ export const CRT_TUNING_DEFAULTS: CrtTuning = {
 const TUNING_UNIFORMS: Record<keyof CrtTuning, keyof CrtUniforms> = {
   aberration: 'uCrtAberration',
   jitter: 'uCrtJitter',
-  retrace: 'uCrtRetrace',
-  dotMask: 'uCrtDotMask',
+  signalLoss: 'uCrtSignalLossOn',
   brightness: 'uCrtBrightness',
   contrast: 'uCrtContrast',
   desat: 'uCrtDesat',
@@ -87,14 +84,12 @@ uniform float uCrtTearing;     // 水平撕裂
 uniform float uCrtGlow;        // Bloom 强度
 uniform float uBloomThreshold; // 亮部抽取阈值
 uniform float uCrtJitter;      // 垂直抖动
-uniform bool uCrtRetrace;      // 回扫横纹
-uniform bool uCrtDotMask;      // RGB 荧光粉荫罩
+uniform bool uCrtSignalLossOn; // 信号丢失开关
+uniform float uCrtSignalLoss;  // 信号丢失强度
 uniform float uCrtBrightness;
 uniform float uCrtContrast;
 uniform float uCrtDesat;       // 去饱和
 uniform float uCrtFlicker;     // 闪烁
-uniform float uCrtScan;        // 回扫横纹强度
-uniform float uCrtSignalLoss;  // 信号丢失
 uniform float uCrtWarm;        // 低亮场景的暖色底光（夜里 / 木屋窗户附近）
 
 varying vec2 vUv;
@@ -136,25 +131,8 @@ void main() {
   // 静态噪点
   col += (fract(sin(dot(uv, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * uCrtNoise;
   // 信号丢失：整屏缓慢扫过的细密明暗带
-  col *= 1.0 - uCrtSignalLoss * abs(sin(uv.y * 50.0 + uTime * 10.0));
-
-  // 回扫横纹：按 CSS 像素对齐（3 CSS px 一个周期），换分辨率密度一致。
-  // 参考实现是 1.9 + intensity*sin，直接照搬会整屏过曝；这里围绕 1 做轻微调制。
-  if (uCrtRetrace) {
-    float cssY = gl_FragCoord.y / max(uDpr, 0.001);
-    float scan = 0.5 + 0.5 * sin(cssY * 2.0943951 + uTime * 4.0);
-    col *= 1.0 - uCrtScan * 0.10 * scan;
-  }
-
-  // RGB 荧光粉荫罩：按设备像素排成三色周期，幅度很轻，只给亮部一点显像管的色边
-  if (uCrtDotMask) {
-    float phase = gl_FragCoord.x * 2.0943951;
-    vec3 triad = vec3(
-      1.0 + 0.06 * cos(phase),
-      1.0 + 0.06 * cos(phase - 2.0943951),
-      1.0 + 0.06 * cos(phase + 2.0943951)
-    );
-    col *= triad;
+  if (uCrtSignalLossOn) {
+    col *= 1.0 - uCrtSignalLoss * abs(sin(uv.y * 50.0 + uTime * 10.0));
   }
 
   // 去饱和 -> 对比度 -> 亮度 -> 闪烁；亮部少去饱和，保留荧光色的鲜度
@@ -181,13 +159,11 @@ export interface CrtUniforms extends UniformMap {
   uCrtGlow: { value: number }
   uBloomThreshold: { value: number }
   uCrtJitter: { value: number }
-  uCrtRetrace: { value: boolean }
-  uCrtDotMask: { value: boolean }
+  uCrtSignalLossOn: { value: boolean }
   uCrtBrightness: { value: number }
   uCrtContrast: { value: number }
   uCrtDesat: { value: number }
   uCrtFlicker: { value: number }
-  uCrtScan: { value: number }
   uCrtSignalLoss: { value: number }
   uCrtWarm: { value: number }
   [key: string]: THREE.IUniform
@@ -219,15 +195,13 @@ export function makeCrtPass(U: UniformMap): CrtPass {
     uCrtNoise: { value: 0.001 },
     uCrtTearing: { value: 0.00012 },
     uCrtFlicker: { value: 0.01 },
-    uCrtSignalLoss: { value: 0.02 },
     uBloomThreshold: { value: 0.65 },
     uCrtGlow: { value: 0.45 },
-    uCrtScan: { value: 0.6 },
+    uCrtSignalLoss: { value: 0.02 },
     uCrtWarm: { value: 0.018 },
     uCrtAberration: { value: CRT_TUNING_DEFAULTS.aberration },
     uCrtJitter: { value: CRT_TUNING_DEFAULTS.jitter },
-    uCrtRetrace: { value: CRT_TUNING_DEFAULTS.retrace },
-    uCrtDotMask: { value: CRT_TUNING_DEFAULTS.dotMask },
+    uCrtSignalLossOn: { value: CRT_TUNING_DEFAULTS.signalLoss },
     uCrtBrightness: { value: CRT_TUNING_DEFAULTS.brightness },
     uCrtContrast: { value: CRT_TUNING_DEFAULTS.contrast },
     uCrtDesat: { value: CRT_TUNING_DEFAULTS.desat },
