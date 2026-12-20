@@ -8,7 +8,7 @@
 import { mixColor, gradientAt, clamp, smoothstep01, lerp } from '../state/palette'
 import type { RGB, WeatherType } from '../state/palette'
 import type { CelestialMode } from '../state/config'
-import type { SunTimes } from '../state/solar'
+import type { SunTimes, MoonState } from '../state/solar'
 import { MAX_GLOW_SOURCES } from './types'
 import type { EntityUpdateCtx, Grid, RenderCtx } from './types'
 import { GOLDEN_MINOR, GOLDEN_TINY } from './framing'
@@ -22,9 +22,6 @@ import type { CloudField } from './clouds'
 // 笔画档宽与图集里的 BINS 必须同一份数据：写死 8 的话，
 // 图集多出来的档位永远取不到，叶片会随机落到别的角度上
 const STROKE_BIN = Math.PI / BINS
-const SYNODIC_DAYS = 29.530588853
-const NEW_MOON_MS = Date.UTC(2000, 0, 6, 18, 24)
-const DAY_MS = 86_400_000
 /** 星座只从这一小撮星里长：数量固定，屏幕变大星座也不会变形 */
 const CONSTELLATION_POOL = 24
 const MAX_METEORS = 3
@@ -76,6 +73,12 @@ export interface CelestialArc {
   visible: boolean // 关掉天体时只是不画那一片字形，打光降为三成（见 engine 的 CELESTIAL_OFF_DIM）
   /** 天体还在自己的弧线上（没落到地平线以下）：见 celestialArc 里的 above */
   above: boolean
+  /** 月亮真相位 0..1（太阳恒为 0） */
+  phase: number
+  /** 被照亮比例 0..1（太阳恒为 1） */
+  illum: number
+  /** 柔光可见权重：月亮贴近 / 落到地平线以下时平滑收掉（太阳保留余晖，恒为 1） */
+  glowK: number
 }
 
 // 天体在天空里的纵向范围（占天空高度的比例，从上往下量）：
@@ -89,22 +92,49 @@ export function celestialArc(
   isDay: boolean,
   hour: number,
   sun: SunTimes,
+  moon: MoonState,
   horizon: number = GOLDEN_MINOR,
 ): CelestialArc {
   // 关掉天体只是不画它，位形还得算（打光仍在，只是淡掉）：那就按当前天色推断该是谁在天上
   const visible = !!celestial && celestial !== 'off'
   const isSun = visible ? celestial === 'sun' || (celestial === 'auto' && isDay) : isDay
-  // 太阳走 [日出, 日落]、月亮走 [日落, 次日日出]，两段都按当天的真实长度铺开
+  if (!isSun) {
+    // 月亮用真天文位置：高度角决定纵向位置与可见性，方位角决定横向位置
+    const manual = celestial === 'moon'
+    const above = manual ? true : moon.above
+    const altRad = moon.altitude * (Math.PI / 180)
+    // 手动看月亮时，哪怕此刻在地平线下也让它贴着地平线；auto 就老实藏起来
+    const height = above ? clamp(Math.sin(altRad), 0, 1) : 0
+    // 方位角 → 屏幕横向：东（90°）在左 0.1、南（180°）居中 0.5、西（270°）在右 0.9
+    const off = (((moon.azimuth - 180 + 180) % 360) + 360) % 360 - 180
+    const x = clamp(0.5 + (off / 90) * 0.4, 0.04, 0.96)
+    const y = horizon * (ARC_TOP + (1 - height) * (ARC_BOTTOM - ARC_TOP))
+    // 刚冒头 / 快要落下时柔光平滑收掉（阈值与太阳同一套 −0.833° 折射修正）
+    const glowK = manual ? 1 : smoothstep01(clamp((moon.altitude + 0.833) / 3, 0, 1))
+    return {
+      isSun: false,
+      x,
+      y,
+      t: height,
+      height,
+      visible,
+      above,
+      phase: moon.phase,
+      illum: moon.illum,
+      glowK,
+    }
+  }
+  // 太阳走 [日出, 日落]，按当天的真实长度铺开
   const dayLen = sun.sunset - sun.sunrise
-  const rawT = isSun ? (hour - sun.sunrise) / dayLen : ((((hour - sun.sunset) % 24) + 24) % 24) / (24 - dayLen)
+  const rawT = (hour - sun.sunrise) / dayLen
   const t = clamp(rawT, 0, 1)
   const height = Math.sin(Math.PI * t)
   const y = horizon * (ARC_TOP + (1 - height) * (ARC_BOTTOM - ARC_TOP))
   // 弧线走完之后（太阳已经落到地平线以下，但天色还没暗透）：那圈柔光留在天边当余晖，
   // 天体本身不再画——否则画面上会挂一颗永远不落的太阳。
-  // 手动指定 sun / moon 时不拦：用户就是要看它。
+  // 手动指定 sun 时不拦：用户就是要看它。
   const above = celestial === 'auto' ? rawT >= 0 && rawT <= 1 : true
-  return { isSun, x: 0.1 + 0.8 * t, y, t, height, visible, above }
+  return { isSun: true, x: 0.1 + 0.8 * t, y, t, height, visible, above, phase: 0, illum: 1, glowK: 1 }
 }
 
 interface Star {
@@ -204,12 +234,6 @@ export interface Entities {
   collectFront(ctx: RenderCtx, out: number[]): void
   ripples: Ripple[]
   readonly turbineAngle: number
-}
-
-// 0 = 新月，0.5 = 满月；按真实日期算，不需要额外状态
-function moonPhase(date: Date = new Date()): number {
-  const p = ((date.getTime() - NEW_MOON_MS) / DAY_MS / SYNODIC_DAYS) % 1
-  return p < 0 ? p + 1 : p
 }
 
 export function strokeBinForAngle(angleDown: number): number {
@@ -545,7 +569,14 @@ export function createEntities(): Entities {
   // 太阳 / 月亮：画在风机之前（叶片压在它上面），按当前时刻落在天空弧线上
   function collectCelestial(ctx: RenderCtx, out: number[]) {
     const { celestial, hour, grid, cellW, cellH, w, h, palette, stops, atlasIndex } = ctx
-    const arc = celestialArc(celestial, palette.isDay, hour, ctx.sun, grid.horizonRow / grid.rows)
+    const arc = celestialArc(
+      celestial,
+      palette.isDay,
+      hour,
+      ctx.sun,
+      ctx.moon,
+      grid.horizonRow / grid.rows,
+    )
     // 落到地平线以下就只留余晖（柔光还在，见 engine 的 exposure / glow）
     if (!arc.visible || !arc.above) return
 
@@ -563,7 +594,7 @@ export function createEntities(): Entities {
     const rowA = Math.max(0, Math.floor(cy - ry))
     const rowB = Math.min(grid.rows - 1, Math.ceil(cy + ry))
 
-    const phase = moonPhase()
+    const phase = arc.phase
     const terminator = Math.cos(phase * Math.PI * 2)
     const waxing = phase <= 0.5
 
@@ -616,9 +647,11 @@ export function createEntities(): Entities {
     // 打光：房子跟麦田、风机共用同一个光位。太阳低（黄昏 / 清晨）时木头被染暖，
     // 离天体在屏幕上越近的一格越亮——光位是屏幕上真实的那个点，
     // 不是「画布中线切左右」：天体偏左就左边亮，偏右就右边亮，居中就是正面光。
-    const arc = celestialArc(ctx.celestial, palette.isDay, ctx.hour, ctx.sun, horizonRow / rows)
+    const arc = celestialArc(ctx.celestial, palette.isDay, ctx.hour, ctx.sun, ctx.moon, horizonRow / rows)
     const dayT = palette.dayT
-    const sunUp = arc.visible ? clamp(arc.height, 0, 1) : 0
+    // 月光要按被照亮比例走：新月的方向光该接近没有，满月才有分量
+    const celestialLight = arc.isSun ? 1 : arc.glowK * (0.15 + 0.85 * arc.illum)
+    const sunUp = arc.visible ? clamp(arc.height, 0, 1) * celestialLight : 0
     // 天体在屏幕上的真实位置（设备无关：CSS 像素）
     const sunPx = arc.visible ? arc.x * w : -w
     const sunPy = arc.visible ? arc.y * h : -h
@@ -984,7 +1017,8 @@ export function createEntities(): Entities {
     // 云芯交给柔和的烟体（整片都撒上字就成了一团脏点）。
     // 这里的值噪声与着色器同一套（同样的包络、同样的相位），
     // 所以字正好长在烟的轮廓上，风一吹软烟和字一起斜过去。
-    const phase = ctx.time * (0.06 + 0.1 * windAbs)
+    // 相位直接取 engine 积分好的烟柱噪声相位，避免 time*风速 在换风时瞬移
+    const phase = ctx.smokePhase
     const baseX = ctx.smoke.x * w
     const baseY = ctx.smoke.y * h
     const lenPx = Math.max(ctx.smoke.len * h, 1)
@@ -1147,7 +1181,7 @@ export function createEntities(): Entities {
     // 落进云里 / 柔光里就比背景更暗，看着是一屏脏点。
     // 现在按「这一格天大概有多亮」取色（clouds.ts 是 glsl cloudAt / celestialGlowAt 的镜像）。
     const field: CloudField = ctx.cloud
-    const arc = celestialArc(ctx.celestial, palette.isDay, ctx.hour, ctx.sun, horizonRow / rows)
+    const arc = celestialArc(ctx.celestial, palette.isDay, ctx.hour, ctx.sun, ctx.moon, horizonRow / rows)
     const inkColor = scale(palette.cloudColor, 1.05)
     const celestial = { x: arc.x, y: arc.y, amt: ctx.celestialAmt, tint: palette.celestialGlow }
     // 取色的临时缓冲：这一层每帧要问一百来次，别每次都新建数组

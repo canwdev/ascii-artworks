@@ -37,7 +37,8 @@ import {
 } from '../state/palette'
 import type { LightFrame, LightKey, Palette, RGB, Season, SeasonKey } from '../state/palette'
 import { clockHour } from '../state/auto'
-import { DEFAULT_PLACE, sunTimes } from '../state/solar'
+import { DEFAULT_PLACE, moonState, sunTimes } from '../state/solar'
+import type { MoonState } from '../state/solar'
 import type { Place, SunTimes } from '../state/solar'
 import { GOLDEN_MINOR, HOUSE_X, TURBINE_X } from './framing'
 import { TAU, chance, int, randomSeed, range, resolveSeed, stream } from './random'
@@ -339,6 +340,9 @@ export class AnemoiEngine {
   // 麦浪相位（∫ wind*windMul dt 与再乘 stiff 的一份）：不能拿 uTime*风速现算
   private _windDisp: number
   private _windStiffDisp: number
+  // 烟柱噪声相位：同样按 dt 积分（速率随风），不能拿 time*风速现算——
+  // 那样风速一变（自动风 / 拖滑杆）就会乘上已流逝的时间，噪声整块瞬移
+  private _smokePhase: number
   // 草地稀疏度的种子扰动（秋季不该每屏都一样密）
   private _sparsityJitter: number
   // 光影：时刻自己缓动，调色板由时刻算出来；换季另有一套淡入
@@ -347,6 +351,8 @@ export class AnemoiEngine {
   private _clock: Date
   private _dayStamp: number
   private _sun: SunTimes
+  /** 当前月相与月亮地平位置：每帧按日期 + 渲染时刻 + 经纬度算 */
+  private _moon: MoonState
   private _frames: LightFrame[]
   /** 位置（纬度 / 经度）：影响日出日落与正午落点 */
   private _place: Place
@@ -386,10 +392,12 @@ export class AnemoiEngine {
     this._clock = new Date()
     this._dayStamp = -1
     this._sun = { sunrise: 6, sunset: 18 }
+    this._moon = { phase: 0, illum: 0, altitude: -90, azimuth: 0, above: false }
     this._place = { ...DEFAULT_PLACE }
     this._frames = lightFrames(this._sun)
     this.syncDay()
     this.hour = clockHour(this._clock)
+    this._moon = moonState(this._clock, this.hour, this._place)
     this.time = 0
     this.dpr = 1
     this.frame = 0
@@ -451,6 +459,7 @@ export class AnemoiEngine {
     this._cloudWind = 0
     this._windDisp = 0
     this._windStiffDisp = 0
+    this._smokePhase = 0
     this._sparsityJitter = 1
 
     this.initGpu()
@@ -941,14 +950,25 @@ export class AnemoiEngine {
       dirty = true
     }
 
-    const arc = celestialArc(this.celestial, this.palette.isDay, this.hour, this._sun, this.horizonFrac())
+    // 月亮按真天文位置算：日期 + 渲染时刻 + 经纬度
+    this._moon = moonState(this._clock, this.hour, this._place)
+    const arc = celestialArc(
+      this.celestial,
+      this.palette.isDay,
+      this.hour,
+      this._sun,
+      this._moon,
+      this.horizonFrac(),
+    )
     const day = this.palette.isDay
     const peak = day ? 1.12 : 1.07
     const base = day ? 0.85 : 0.94
     // 关掉天体后不打光就没主角：曝光拉回中性、柔光只留一小撮（否则天空会有一团没来由的亮斑）
     const dim = arc.visible ? 1 : CELESTIAL_OFF_DIM
-    const targetExposure = lerp(1, base + (peak - base) * arc.height, dim)
-    const targetGlow = (arc.isSun ? 1.1 : 0.9) * dim
+    // 月亮光跟着被照亮比例和地平高度走：新月 / 月落之后不在地平上留一团亮斑
+    const moonLight = arc.isSun || !arc.visible ? 1 : arc.glowK * (0.15 + 0.85 * arc.illum)
+    const targetExposure = lerp(1, base + (peak - base) * arc.height * moonLight, dim)
+    const targetGlow = (arc.isSun ? 1.1 : 0.9 * moonLight) * dim
     // 恢复时曝光 / 柔光也直接到位，不再补一段 2s 的亮度缓动
     const k = resync ? 1 : 1 - Math.exp(-d * 1.8)
     this.exposure += (targetExposure - this.exposure) * k
@@ -1542,6 +1562,8 @@ export class AnemoiEngine {
     this._windStiffDisp += step * windScaled * this.palette.stiffness
     this.U.uWindDisp.value = this._windDisp
     this.U.uWindStiffDisp.value = this._windStiffDisp
+    // 烟：相位按当前风速积分（风越大翻得越快），换风只改速度不改位置
+    this._smokePhase += step * (0.05 + 0.16 * Math.min(Math.abs(wind), 1.6))
     this.updateEvents(step)
 
     // 云另算：先低通（云的惯性大，风变了要几秒才跟上），再积分位移
@@ -1599,11 +1621,13 @@ export class AnemoiEngine {
       atlasIndex: this.glyphIndex,
       time: this.time,
       windSpeed: this.windSpeed,
+      smokePhase: this._smokePhase,
       celestial: this.celestial,
       turbineX: this.turbineX,
       houseX: this.houseX,
       hour: this.hour,
       sun: this._sun,
+      moon: this._moon,
       cellW: this.cellW,
       cellH: this.cellH,
       w: this.cssW,
@@ -1695,8 +1719,8 @@ export class AnemoiEngine {
     u.uSmokeColor.value.setRGB(s.color[0] / 255, s.color[1] / 255, s.color[2] / 255)
     u.uSmokeBend.value = s.bend
     u.uSmokeTurb.value = s.turb
-    // 和风速一起走：风越大，噪声翻得越快（0.5 风速约每秒 0.13，大风翻倍）
-    u.uSmokePhase.value = this.time * (0.05 + 0.16 * Math.min(Math.abs(this.windSpeed), 1.6))
+    // 相位已在 tick 里按 dt 积分好（见 _smokePhase），这里只推给着色器
+    u.uSmokePhase.value = this._smokePhase
 
     // 木屋的灯：一层一盏推到合成层；灯关了就 amount = 0，整段在着色器里直接短路
     const g = this.glow

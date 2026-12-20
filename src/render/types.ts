@@ -3,7 +3,7 @@
 import type * as THREE from 'three'
 import type { Palette, RGB, Season, SeasonKey } from '../state/palette'
 import type { CelestialMode } from '../state/config'
-import type { SunTimes } from '../state/solar'
+import type { SunTimes, MoonState } from '../state/solar'
 import type { CloudField } from './clouds'
 
 /** 格子布局：cell RT 的尺寸，row 0 在天空顶部 */
@@ -45,10 +45,14 @@ export interface RenderCtx {
   atlasIndex: GlyphIndex
   time: number
   windSpeed: number
+  /** 烟柱噪声相位（engine 按 dt 积分，着色器与字形层共用同一份） */
+  smokePhase: number
   celestial: CelestialMode
   hour: number
   /** 当天的日出 / 日落（真实钟点）：天体弧线按它算，于是夏天弧线长、冬天弧线短 */
   sun: SunTimes
+  /** 当前时刻月亮的真月相与站心地平位置（由 engine 每帧按日期 / 时刻 / 经纬度算） */
+  moon: MoonState
   turbineX: number
   houseX: number
   cellW: number

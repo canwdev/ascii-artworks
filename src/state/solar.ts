@@ -55,7 +55,7 @@ function wrapDeg(deg: number): number {
  * 而且「一年 365 天」在闰年会整体漂一天。这里换成算黄经的两项中心差
  * （+1.915° sin g + 0.02° sin 2g），赤纬误差降到 0.01° 量级，也自动带上了闰年。
  */
-function solarPosition(jd: number): { decl: number; eot: number } {
+function solarPosition(jd: number): { decl: number; eot: number; lon: number } {
   const n = jd - J2000 // 自 J2000 起的日数
   const L = 280.46 + 0.9856474 * n // 平黄经（度）
   const g = (357.528 + 0.9856003 * n) * DEG // 平近点角
@@ -65,7 +65,239 @@ function solarPosition(jd: number): { decl: number; eot: number } {
   const decl = Math.asin(Math.sin(eps) * Math.sin(lambda))
   // 均时差 = 平黄经 − 视赤经（度 → 分钟：1° = 4 min）
   const ra = Math.atan2(Math.cos(eps) * Math.sin(lambda), Math.cos(lambda))
-  return { decl, eot: wrapDeg(L - ra * RAD) * 4 }
+  return { decl, eot: wrapDeg(L - ra * RAD) * 4, lon: normDeg(lambda * RAD) }
+}
+
+/** 把角度折到 [0, 360) */
+function normDeg(deg: number): number {
+  return ((deg % 360) + 360) % 360
+}
+
+const sinDeg = (deg: number): number => Math.sin(normDeg(deg) * DEG)
+const cosDeg = (deg: number): number => Math.cos(normDeg(deg) * DEG)
+
+/**
+ * 月球地心黄道坐标（Meeus《天文算法》第 47 章，Table 47.A 截断到主要项）。
+ *
+ * 每项是 [D, M, M', F, 黄经系数(1e-6 度)]；含太阳平近点角 M 的项要乘 E（地球轨道偏心率衰减）。
+ * 截断后黄经 / 黄纬误差约 0.02°，对月相（1e-4 天量级）与升落时刻足够；
+ * 距离只用前四项主项，水平视差误差 < 0.01°。
+ */
+const MOON_LON_TERMS: readonly (readonly [number, number, number, number, number])[] = [
+  [0, 0, 1, 0, 6288774],
+  [2, 0, -1, 0, 1274027],
+  [2, 0, 0, 0, 658314],
+  [0, 0, 2, 0, 213618],
+  [0, 1, 0, 0, -185116],
+  [0, 0, 0, 2, -114332],
+  [2, 0, -2, 0, 58793],
+  [2, -1, -1, 0, 57066],
+  [2, 0, 1, 0, 53322],
+  [2, -1, 0, 0, 45758],
+  [0, 1, -1, 0, -40923],
+  [1, 0, 0, 0, -34720],
+  [0, 1, 1, 0, -30383],
+  [2, 0, 0, -2, 15327],
+  [0, 0, 1, 2, -12528],
+  [0, 0, 1, -2, 10980],
+  [4, 0, -1, 0, 10675],
+  [0, 0, 3, 0, 10034],
+  [4, 0, -2, 0, 8548],
+  [2, 1, -1, 0, -7888],
+  [2, 1, 0, 0, -6766],
+  [1, 0, -1, 0, -5163],
+  [1, 1, 0, 0, 4987],
+  [2, -1, 1, 0, 4036],
+  [2, 0, 2, 0, 3994],
+  [4, 0, 0, 0, 3861],
+  [2, 0, -3, 0, 3665],
+  [0, 1, -2, 0, -2689],
+  [2, 0, -1, 2, -2602],
+  [2, 0, 0, 2, 2390],
+  [2, 0, -2, -2, -2348],
+  [1, 0, 1, 0, 2236],
+  [2, -2, 0, 0, -2120],
+  [0, 1, 2, 0, -2069],
+  [0, 2, 0, 0, 2048],
+  [2, -2, -1, 0, -1773],
+  [2, 0, 1, -2, -1595],
+  [2, 0, 0, -2, 1215],
+  [4, -1, -1, 0, -1110],
+  [2, 0, 2, -2, -892],
+  [0, 0, 4, 0, 759],
+  [4, -1, -2, 0, 721],
+  [2, 1, -2, 0, -697],
+  [2, -1, -1, 2, 684],
+  [2, -1, 0, -2, -658],
+  [4, 0, 1, 0, 632],
+  [0, 0, 2, 2, -606],
+  [2, 0, -1, -2, -583],
+  [2, 0, 0, 4, 548],
+  [4, 0, -1, 2, 531],
+  [2, 0, -3, -2, 526],
+]
+
+const MOON_LAT_TERMS: readonly (readonly [number, number, number, number, number])[] = [
+  [0, 0, 0, 1, 5128122],
+  [0, 0, 1, 1, 280602],
+  [0, 0, 1, -1, 277693],
+  [2, 0, 0, -1, 173237],
+  [2, 0, -1, 1, 55413],
+  [2, 0, -1, -1, 46271],
+  [2, 0, 0, 1, 32573],
+  [0, 0, 2, 1, 17198],
+  [2, 0, 1, -1, 9267],
+  [0, 0, 2, -1, 8823],
+  [2, -1, 0, -1, 8247],
+  [2, 0, -2, -1, 4323],
+  [2, 0, 1, 1, 4200],
+  [2, 1, 0, -1, -3359],
+  [2, -1, -1, 1, 2463],
+  [2, -1, 0, 1, 2211],
+  [2, -1, -1, -1, 2065],
+  [0, 1, -1, -1, -1870],
+  [4, 0, -1, -1, 1828],
+  [0, 1, 0, 1, -1794],
+  [0, 0, 0, 3, -1749],
+  [0, 1, -1, 1, -1565],
+  [1, 0, 0, 1, -1491],
+  [0, 1, 1, 1, -1475],
+  [0, 1, 1, -1, -1410],
+  [0, 1, 0, -1, -1344],
+  [1, 0, 0, -1, -1335],
+  [0, 0, 3, 1, 1107],
+  [4, 0, 0, -1, 1021],
+  [4, 0, -1, 1, 833],
+  [0, 0, 1, -3, 777],
+  [4, 0, -2, 1, 671],
+  [2, 0, 0, -3, 607],
+  [2, 0, 2, -1, 596],
+  [2, -1, 1, -1, 491],
+  [2, 0, -2, 1, -451],
+  [0, 0, 3, -1, 439],
+  [2, 0, 2, 1, 422],
+  [2, 0, -3, -1, 421],
+  [2, 1, -1, 1, -366],
+  [2, 1, 0, 1, -351],
+  [4, 0, 0, 1, 331],
+  [2, -1, 1, 1, 315],
+  [2, -2, 0, -1, 302],
+  [0, 1, 1, 3, -283],
+]
+
+function moonEcliptic(jd: number): { lon: number; lat: number; dist: number } {
+  const n = jd - J2000
+  const T = n / 36525
+  const t2 = T * T
+  const t3 = t2 * T
+  const t4 = t3 * T
+  const Lp = normDeg(218.3164477 + 481267.88123421 * T - 0.0015786 * t2 + t3 / 538841 - t4 / 65194000)
+  const D = normDeg(297.8501921 + 445267.1114034 * T - 0.0018819 * t2 + t3 / 545868 - t4 / 113065000)
+  const M = normDeg(357.5291092 + 35999.0502909 * T - 0.0001536 * t2 + t3 / 24490000)
+  const Mp = normDeg(134.9633964 + 477198.8675055 * T + 0.0087414 * t2 + t3 / 69699 - t4 / 14712000)
+  const F = normDeg(93.2720950 + 483202.0175233 * T - 0.0036539 * t2 - t3 / 3526000 + t4 / 863310000)
+  const E = 1 - 0.002516 * T - 0.0000074 * t2
+  const E2 = E * E
+
+  let sl = 0
+  for (const [d, m, mp, f, c] of MOON_LON_TERMS) {
+    const arg = d * D + m * M + mp * Mp + f * F
+    sl += c * (m === 0 ? 1 : Math.abs(m) === 1 ? E : E2) * sinDeg(arg)
+  }
+  // Meeus 的附加项（金星 / 木星摄动与扁平化修正）
+  const A1 = normDeg(119.75 + 131.849 * T)
+  const A2 = normDeg(53.09 + 479264.290 * T)
+  sl += 3958 * sinDeg(A1) + 1962 * sinDeg(Lp - F) + 318 * sinDeg(A2)
+
+  let sb = 0
+  for (const [d, m, mp, f, c] of MOON_LAT_TERMS) {
+    const arg = d * D + m * M + mp * Mp + f * F
+    sb += c * (m === 0 ? 1 : Math.abs(m) === 1 ? E : E2) * sinDeg(arg)
+  }
+  const A3 = normDeg(313.45 + 481266.484 * T)
+  sb += -2235 * sinDeg(Lp) + 382 * sinDeg(A3) + 175 * sinDeg(A1 - F) + 175 * sinDeg(A1 + F)
+  sb += 127 * sinDeg(Lp - Mp) - 115 * sinDeg(Lp + Mp)
+
+  const lon = normDeg(Lp + sl / 1e6)
+  const lat = sb / 1e6
+  const dist =
+    385000.56 -
+    20905.355 * cosDeg(Mp) -
+    3699.111 * cosDeg(2 * D - Mp) -
+    2955.968 * cosDeg(2 * D) -
+    569.925 * cosDeg(2 * Mp)
+  return { lon, lat, dist }
+}
+
+export interface MoonState {
+  /** 真月相 0..1：0 新月、0.25 上弦、0.5 满月、0.75 下弦（按真黄经差算，不是平均朔望月外推） */
+  phase: number
+  /** 被照亮比例 0..1（含黄纬造成的微小修正） */
+  illum: number
+  /** 地平高度（度，站心，含月径视差；可见性阈值再带 −0.833° 折射修正） */
+  altitude: number
+  /** 方位角（度，从北起向东量，0..360） */
+  azimuth: number
+  /** 地平线上（上缘贴地平线阈值，与太阳同一套折射修正） */
+  above: boolean
+}
+
+/**
+ * 给定本地日期 + 本地钟点 + 经纬度，算月亮的真月相与站心地平位置。
+ * 经度参与地方恒星时，纬度参与高度角 / 方位角；相位本身是地心量，天然与地点无关。
+ */
+export function moonState(date: Date, hour: number, place: Place): MoonState {
+  const jd = localMs(date, hour) / DAY_MS + UNIX_JD
+  const moon = moonEcliptic(jd)
+  const sunLon = solarPosition(jd).lon
+  const dlon = normDeg(moon.lon - sunLon)
+  const phase = dlon / 360
+  // 日月地心夹角（含月球黄纬）：cos ψ = cos β cos Δλ
+  const illum = (1 - cosDeg(moon.lat) * cosDeg(dlon)) / 2
+
+  const n = jd - J2000
+  const T = n / 36525
+  const eps = (23.439 - 0.0000004 * n) * DEG
+  const lam = moon.lon * DEG
+  const bet = moon.lat * DEG
+  // 黄道 → 赤道
+  const xe = Math.cos(bet) * Math.cos(lam)
+  const ye = Math.cos(bet) * Math.sin(lam) * Math.cos(eps) - Math.sin(bet) * Math.sin(eps)
+  const ze = Math.sin(bet) * Math.cos(eps) + Math.cos(bet) * Math.sin(lam) * Math.sin(eps)
+  const ra = normDeg(Math.atan2(ye, xe) * RAD)
+  const dec = Math.asin(clamp(ze, -1, 1))
+
+  // 地方恒星时（格林尼治平恒星时 + 东经）
+  const gmst = normDeg(
+    280.46061837 + 360.98564736629 * n + 0.000387933 * T * T - (T * T * T) / 38710000,
+  )
+  const lst = normDeg(gmst + place.lon)
+  const H = wrapDeg(lst - ra) * DEG
+  const phi = clamp(place.lat, -89, 89) * DEG
+  const sinAlt = clamp(
+    Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.cos(H),
+    -1,
+    1,
+  )
+  let alt = Math.asin(sinAlt)
+  // 站心视差：月亮近，地平附近比地心高度低约 1°
+  const hp = Math.asin(clamp(6378.14 / moon.dist, -1, 1))
+  alt -= hp * Math.cos(alt)
+  // 方位角：从北起向东
+  const az = normDeg(
+    Math.atan2(
+      -Math.sin(H) * Math.cos(dec),
+      Math.sin(dec) * Math.cos(phi) - Math.cos(dec) * Math.cos(H) * Math.sin(phi),
+    ) * RAD,
+  )
+  const altDeg = alt * RAD
+  return {
+    phase,
+    illum,
+    altitude: altDeg,
+    azimuth: az,
+    above: altDeg > SUN_ALT * RAD,
+  }
 }
 
 /** 本地钟点（0..24 小数）→ UTC 毫秒：本地钟点 = UTC + 时区偏移 */
